@@ -908,9 +908,15 @@
                             resolve(result.join("\n"));
                         }
                     } catch (err) {
-                        txt.textContent = "4/4 导入购物车失败: " + (err && err.message ? err.message : err);
                         console.error(err);
-                        Swal.close();
+                        const msg = err && err.message ? err.message : String(err);
+                        Swal.fire({
+                            title: t("tips"),
+                            text: "导入失败: " + msg,
+                            theme: "auto",
+                            icon: "error",
+                            confirmButtonText: t("ok"),
+                        });
                         resolve(result.join("\n"));
                     }
                 }
@@ -1008,10 +1014,15 @@
                             resolve(result.join("\n"));
                         }
                     } catch (err) {
-                        txt.textContent =
-                            "读取账号购物车失败: " + (err && err.message ? err.message : err);
                         console.error(err);
-                        Swal.close();
+                        const msg = err && err.message ? err.message : String(err);
+                        Swal.fire({
+                            title: t("tips"),
+                            text: "导出失败: " + msg,
+                            theme: "auto",
+                            icon: "error",
+                            confirmButtonText: t("ok"),
+                        });
                         resolve(result.join("\n"));
                     }
                 }
@@ -1104,10 +1115,15 @@
                             resolve();
                         }
                     } catch (err) {
-                        txt.textContent =
-                            "修改购物车失败: " + (err && err.message ? err.message : err);
                         console.error(err);
-                        Swal.close();
+                        const msg = err && err.message ? err.message : String(err);
+                        Swal.fire({
+                            title: t("tips"),
+                            text: "修改失败: " + msg,
+                            theme: "auto",
+                            icon: "error",
+                            confirmButtonText: t("ok"),
+                        });
                         resolve();
                     }
                 }
