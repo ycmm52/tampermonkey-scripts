@@ -186,36 +186,57 @@
                          });
                  }
              });
-@@ -595,17 +653,21 @@
-             GM_setValue("fac_discount2", chkDiscount2.checked);
+@@ -596,16 +654,40 @@
          });
  
--        //等待购物车加载完毕, 显示额外面板
--        const timer = setInterval(() => {
-+        //等待购物车加载完毕, 显示额外面板 (新版购物车为 React 渲染, 被重绘移除时自动补挂)
+         //等待购物车加载完毕, 显示额外面板
++        //2026-12 新版购物车为 React 渲染, 且页面里可能同时存在隐藏的 SSR 模板;
++        //优先挂到「可见的购物车主面板」内、内容区之前, 被重绘移除时自动补挂
++        const findMountPoint = () => {
++            const mains = [...document.querySelectorAll("section > div:last-child > div[class$='Panel']")].filter(
++                (el) => el.getClientRects().length > 0
++            );
++            for (const main of mains) {
++                const content = [...main.children].find(
++                    (el) => el.tagName === "DIV" && el.classList.contains("Panel")
++                );
++                if (content) return { host: main, before: content };
++            }
++            //旧版页面 fallback
++            const legacy = [
++                ...document.querySelectorAll(
++                    "section>div:last-child>div[class$='Panel']>div[class$='Panel']>div:last-child div[class$='Panel']"
++                ),
++            ].find((el) => el.getClientRects().length > 0);
++            if (legacy && legacy.parentElement) {
++                return { host: legacy.parentElement, before: legacy };
++            }
++            return null;
++        };
 +        const mountPanel = () => {
-             const container = document.querySelector(
-                 "section>div:last-child>div[class$='Panel']>div[class$='Panel']>div:last-child div[class$='Panel']"
-             );
++            const point = findMountPoint();
++            if (!point) return false;
++            if (fastAddCartPanel.parentElement === point.host) return true;
++            point.host.insertBefore(fastAddCartPanel, point.before);
++            return true;
++        };
++        mountPanel();
+         const timer = setInterval(() => {
+-            const container = document.querySelector(
+-                "section>div:last-child>div[class$='Panel']>div[class$='Panel']>div:last-child div[class$='Panel']"
+-            );
 -            if (container) {
 -                clearInterval(timer);
 -
-+            if (container && container.parentElement) {
-                 container.parentElement.insertBefore(fastAddCartPanel, container);
+-                container.parentElement.insertBefore(fastAddCartPanel, container);
 -            }
 -        }, 2000);
-+                return true;
-+            }
-+            return false;
-+        };
-+        mountPanel();
-+        const timer = setInterval(() => {
 +            if (!fastAddCartPanel.isConnected) mountPanel();
 +        }, 1500);
      }
  
      // getStoreItem([730], null, null).then((data) => console.log(data)).catch(err => console.error(err))
-@@ -624,11 +686,7 @@
+@@ -624,11 +706,7 @@
          const regShort = new RegExp(/^([\s]*|)(\d+)/);
  
          return new Promise(async (resolve, reject) => {
@@ -228,7 +249,7 @@
  
              const timer = setInterval(async () => {
                  let txt = document.getElementById("fac_diag");
-@@ -808,43 +866,61 @@
+@@ -808,43 +886,67 @@
  
                              txt.textContent = "3/4 解析游戏信息成功";
  
@@ -284,9 +305,15 @@
                          }
                      } catch (err) {
 -                        txt.textContent = "导出购物车失败";
-+                        txt.textContent = "4/4 导入购物车失败: " + (err && err.message ? err.message : err);
                          console.error(err);
-+                        Swal.close();
++                        const msg = err && err.message ? err.message : String(err);
++                        Swal.fire({
++                            title: t("tips"),
++                            text: "导入失败: " + msg,
++                            theme: "auto",
++                            icon: "error",
++                            confirmButtonText: t("ok"),
++                        });
                          resolve(result.join("\n"));
                      }
                  }
@@ -306,7 +333,7 @@
  
              const timer = setInterval(async () => {
                  let txt = document.getElementById("fac_diag");
-@@ -853,23 +929,16 @@
+@@ -853,23 +955,16 @@
  
                      const result = [];
  
@@ -335,7 +362,7 @@
                          }
  
                          const count = subIds.length + bundleIds.length;
-@@ -880,65 +949,69 @@
+@@ -880,65 +975,74 @@
                              const store_items = await getStoreItem(null, subIds, bundleIds);
                              txt.textContent = "2/4 读取游戏信息成功";
  
@@ -424,14 +451,19 @@
                          }
                      } catch (err) {
 -                        txt.textContent = "读取账号购物车失败";
-+                        txt.textContent =
-+                            "读取账号购物车失败: " + (err && err.message ? err.message : err);
                          console.error(err);
-+                        Swal.close();
++                        const msg = err && err.message ? err.message : String(err);
++                        Swal.fire({
++                            title: t("tips"),
++                            text: "导出失败: " + msg,
++                            theme: "auto",
++                            icon: "error",
++                            confirmButtonText: t("ok"),
++                        });
                          resolve(result.join("\n"));
                      }
                  }
-@@ -951,11 +1024,7 @@
+@@ -951,11 +1055,7 @@
          const setGiftInfo = await inputGiftee(setToGift);
  
          return new Promise(async (resolve, reject) => {
@@ -444,7 +476,7 @@
  
              const timer = setInterval(async () => {
                  let txt = document.getElementById("fac_diag");
-@@ -1026,17 +1095,19 @@
+@@ -1026,17 +1126,24 @@
  
                              txt.textContent = "3/3 批量修改购物车成功";
  
@@ -460,14 +492,19 @@
                          }
                      } catch (err) {
 -                        txt.textContent = "读取账号购物车失败";
-+                        txt.textContent =
-+                            "修改购物车失败: " + (err && err.message ? err.message : err);
                          console.error(err);
-+                        Swal.close();
++                        const msg = err && err.message ? err.message : String(err);
++                        Swal.fire({
++                            title: t("tips"),
++                            text: "修改失败: " + msg,
++                            theme: "auto",
++                            icon: "error",
++                            confirmButtonText: t("ok"),
++                        });
                          resolve();
                      }
                  }
-@@ -1147,7 +1218,8 @@
+@@ -1147,7 +1254,8 @@
  
      // 获取游戏详情
      function getStoreItem(appIds = null, subIds = null, bundleIds = null) {
@@ -477,7 +514,7 @@
              const ids = [];
              if (appIds) {
                  for (let x of appIds) {
-@@ -1167,6 +1239,7 @@
+@@ -1167,6 +1275,7 @@
  
              if (ids.length === 0) {
                  reject([false, "未提供有效ID"]);
@@ -485,7 +522,7 @@
              }
  
              const payload = {
-@@ -1203,174 +1276,419 @@
+@@ -1203,174 +1312,419 @@
          });
      }
  

@@ -653,16 +653,36 @@
             GM_setValue("fac_discount2", chkDiscount2.checked);
         });
 
-        //等待购物车加载完毕, 显示额外面板 (新版购物车为 React 渲染, 被重绘移除时自动补挂)
-        const mountPanel = () => {
-            const container = document.querySelector(
-                "section>div:last-child>div[class$='Panel']>div[class$='Panel']>div:last-child div[class$='Panel']"
+        //等待购物车加载完毕, 显示额外面板
+        //2026-12 新版购物车为 React 渲染, 且页面里可能同时存在隐藏的 SSR 模板;
+        //优先挂到「可见的购物车主面板」内、内容区之前, 被重绘移除时自动补挂
+        const findMountPoint = () => {
+            const mains = [...document.querySelectorAll("section > div:last-child > div[class$='Panel']")].filter(
+                (el) => el.getClientRects().length > 0
             );
-            if (container && container.parentElement) {
-                container.parentElement.insertBefore(fastAddCartPanel, container);
-                return true;
+            for (const main of mains) {
+                const content = [...main.children].find(
+                    (el) => el.tagName === "DIV" && el.classList.contains("Panel")
+                );
+                if (content) return { host: main, before: content };
             }
-            return false;
+            //旧版页面 fallback
+            const legacy = [
+                ...document.querySelectorAll(
+                    "section>div:last-child>div[class$='Panel']>div[class$='Panel']>div:last-child div[class$='Panel']"
+                ),
+            ].find((el) => el.getClientRects().length > 0);
+            if (legacy && legacy.parentElement) {
+                return { host: legacy.parentElement, before: legacy };
+            }
+            return null;
+        };
+        const mountPanel = () => {
+            const point = findMountPoint();
+            if (!point) return false;
+            if (fastAddCartPanel.parentElement === point.host) return true;
+            point.host.insertBefore(fastAddCartPanel, point.before);
+            return true;
         };
         mountPanel();
         const timer = setInterval(() => {
