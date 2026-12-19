@@ -1,4 +1,4 @@
-# Steam 快速添加购物车 (Chr_) — 5.3 修正版
+# Steam 快速添加购物车 (Chr_) — 5.4 修正版
 
 原始腳本：GreasyFork [#432190 Fast_Add_Cart v5.0](https://greasyfork.org/zh-CN/scripts/432190-fast-add-cart)，作者 **Chr_**（AGPL-3.0）。
 本腳本在 2026-12 Steam 新版商店改版後做了最小修補，並加入 CycleNine「Steam 购物车增强」的**折扣到期時間、SteamDB 圖示連結、Steam 史低**顯示，以及 v5.3 的 **觀察清單**。
@@ -6,6 +6,14 @@
 - 安裝檔：`steam-fast-add-cart.user.js`
 - 相對原版的 diff：`patch.diff`；原版備份：`original/Fast_Add_Cart-5.0.user.js`
 - 自動化測試：repo 根目錄 `npm test`（見下方「自動化測試」）
+
+## v5.4 介面更新（購物車頁籤改成清單、可多選搬移）
+
+- **購物車頁籤改成和觀察清單相同的列表樣式**：頁籤上有數量（`🛒 购物车 N` / `☆ 观察清单 N`）、清單每列有勾選框、商品名稱、`sub/…` 編號、折扣／價格／到期／史低與 SteamDB 圖示，右側是「☆ 观察」按鈕。
+- **可逐項勾選後搬移**：兩邊頁籤都有「全選」與所選數量按鈕（`观察已选 (N)` / `选中 → 购物车 (N)`）；也可用單列按鈕一項一項搬。
+- **每個頁籤只留自己的方向**：購物車頁籤只有「观察已选」「购物车全部 → 观察清单」；觀察清單頁籤只有「选中 → 购物车」「全部 → 购物车」，不再放反方向按鈕。
+- 舊版「批量工具」（匯入／匯出購物車文字框、僅打折、轉送禮／轉自用、複製／清除／刷新、歷史、清空購物車、幫助）收進列表下方的可折疊區塊，功能不變。
+- 原有「購物車優惠」獨立區塊已整合進購物車清單列，不再重複顯示；空購物車顯示「购物车为空」，右上 `↻` 重新讀取。
 
 ## v5.3 新增（觀察清單 Watchlist）
 
@@ -86,8 +94,9 @@ npm test
   - 移除沒生效 / HTTP 500 → 回滾清單，不留下「兩邊都有」；
   - 全部搬移、清單 → 購物車批次加購、加購未生效時保留清單並記 `lastError`、已在購物車直接移出清單；
   - `app/730` 匯入 → 用 `best_purchase_option` 解析為 `sub/555` 再加購；
-  - 文字框匯入/匯出、重複與無效行、刪除；優惠列「☆ 观察」、列內「☆ 观察」、頁籤按鈕的 UI 事件。
-- 目前 22 項測試全數通過（`node --test tests/*.test.mjs`）。
+  - 文字框匯入/匯出、重複與無效行、刪除；優惠列「☆ 观察」、列內「☆ 观察」、頁籤按鈕的 UI 事件；
+  - v5.4：兩頁籤只顯示各自方向按鈕、全選、勾選後「观察已选／选中 → 购物车」只搬被勾選的項目。
+- 目前 25 項測試全數通過（`node --test tests/*.test.mjs`）。
 
 ## 安裝
 
@@ -95,7 +104,7 @@ npm test
 2. 用 Chrome 開 `steam-fast-add-cart.user.js`，Tampermonkey 會跳安裝/更新頁，按「安裝」。
 3. 重新整理 `https://store.steampowered.com/cart/`。
 
-版本為 5.3、namespace 為 `https://blog.chrxw.com/fac-patch`、已移除 GreasyFork 的 updateURL，不會被上游 5.0 蓋回去。
+版本為 5.4、namespace 為 `https://blog.chrxw.com/fac-patch`、已移除 GreasyFork 的 updateURL，不會被上游 5.0 蓋回去。
 
 ## 致謝與授權
 

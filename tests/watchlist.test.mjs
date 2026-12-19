@@ -24,7 +24,7 @@ async function bootCart(opts = {}) {
   if (opts.cart && opts.cart.length) {
     await h.waitFor(() => h.document.querySelectorAll(".fac_deal").length === opts.cart.length);
   } else if (opts.loggedIn !== false) {
-    await h.waitFor(() => h.document.querySelector(".fac_deals-sub"));
+    await h.waitFor(() => (h.document.querySelector(".fac_cart-sub") || {}).textContent);
   }
   return h;
 }
@@ -242,15 +242,79 @@ test("UI: ☆ Watch button on a deal row moves the item and switches to the watc
   assert.ok(!h.backend.cartKeys().includes(key));
 });
 
+test("UI: cart tab only exposes 'to watchlist' actions; watch tab only exposes 'to cart' actions", async (t) => {
+  const h = await bootCart();
+  t.after(() => h.close());
+  assert.ok(h.document.querySelector('[data-act="cart-watch-all"]'), "cart tab has all-to-watch");
+  assert.ok(h.document.querySelector('[data-act="cart-watch-selected"]'), "cart tab has selected-to-watch");
+  assert.equal(h.document.querySelector(".fac_tabpane-cart [data-act='all-to-cart']"), null);
+  assert.equal(h.document.querySelector(".fac_tabpane-cart [data-act='all-from-cart']"), null);
+
+  h.document.querySelector('.fac_tab[data-tab="watch"]').click();
+  assert.ok(h.document.querySelector('[data-act="all-to-cart"]'), "watch tab has all-to-cart");
+  assert.ok(h.document.querySelector('[data-act="watch-to-cart-selected"]'), "watch tab has selected-to-cart");
+  assert.equal(h.document.querySelector(".fac_tabpane-watch [data-act='cart-watch-all']"), null);
+  assert.equal(h.document.querySelector(".fac_tabpane-watch [data-act='all-from-cart']"), null);
+});
+
 test("UI: 'All cart -> Watchlist' moves everything and leaves cart empty", async (t) => {
   const h = await bootCart();
   t.after(() => h.close());
-  h.document.querySelector('.fac_tab[data-tab="watch"]').click();
-  h.document.querySelector('[data-act="all-from-cart"]').click();
+  h.document.querySelector('[data-act="cart-watch-all"]').click();
   await h.waitFor(() => watchItems(h).length === 2);
   assert.deepEqual(h.backend.cartKeys(), []);
   assert.equal(h.reloads, 1);
   assert.equal(h.document.querySelector(".fac_watch-n").textContent, "2");
+});
+
+test("UI: cart select-all + 'Watch selected' moves only selected items", async (t) => {
+  const h = await bootCart();
+  t.after(() => h.close());
+
+  // select only the bundle row
+  const cb = h.document.querySelector('.fac_cart-cb[data-key="bundle/847489"]');
+  cb.click();
+  await h.waitFor(() => h.document.querySelector('[data-act="cart-watch-selected"]').textContent.includes("(1)"));
+  assert.equal(h.document.querySelector('[data-act="cart-watch-selected"]').disabled, false);
+
+  h.document.querySelector('[data-act="cart-watch-selected"]').click();
+  await h.waitFor(() => watchItems(h).length === 1);
+  assert.equal(watchItems(h)[0].key, "bundle/847489");
+  assert.deepEqual(h.backend.cartKeys(), ["sub/440408"], "unselected item stays in cart");
+  assert.equal(h.reloads, 1);
+
+  // select-all checkbox reflects selection state
+  const h2 = await bootCart();
+  t.after(() => h2.close());
+  h2.document.querySelector(".fac_cart-all").click();
+  await h2.waitFor(() => h2.document.querySelector('[data-act="cart-watch-selected"]').textContent.includes("(2)"));
+  assert.equal(h2.document.querySelector(".fac_cart-all").checked, true);
+  assert.equal(h2.document.querySelector(".fac_cart-cb").checked, true);
+});
+
+test("UI: watch select-all + 'selected -> Cart' restores only selected items", async (t) => {
+  const storage = new Map();
+  storage.set("fac_watchlist", JSON.stringify([
+    { kind: "sub", id: 440408, name: "艾尔登法环", addedAt: 1 },
+    { kind: "bundle", id: 847489, name: "黑神话：悟空 套装", addedAt: 2 },
+  ]));
+  const h = await bootCart({ cart: [], storage, initialTab: "watch" });
+  t.after(() => h.close());
+
+  h.document.querySelector('.fac_watch-cb[data-key="sub/440408"]').click();
+  await h.waitFor(() => h.document.querySelector('[data-act="watch-to-cart-selected"]').textContent.includes("(1)"));
+  h.document.querySelector('[data-act="watch-to-cart-selected"]').click();
+  await h.waitFor(() => watchItems(h).length === 1);
+  assert.equal(watchItems(h)[0].key, "bundle/847489", "unselected item stays on watchlist");
+  assert.deepEqual(h.backend.cartKeys(), ["sub/440408"]);
+  assert.equal(h.reloads, 1);
+
+  // select-all then all-to-cart covers the rest
+  const h2 = await bootCart({ cart: [], storage: new Map([["fac_watchlist", JSON.stringify([{ kind: "sub", id: 440408, name: "X", addedAt: 1 }])]]), initialTab: "watch" });
+  t.after(() => h2.close());
+  h2.document.querySelector(".fac_watch-all").click();
+  await h2.waitFor(() => h2.document.querySelector('[data-act="watch-to-cart-selected"]').textContent.includes("(1)"));
+  assert.equal(h2.document.querySelector(".fac_watch-all").checked, true);
 });
 
 test("UI: watchlist textarea import/export round trip and delete", async (t) => {

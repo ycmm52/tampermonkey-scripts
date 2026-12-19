@@ -4,7 +4,7 @@
 // @namespace       https://blog.chrxw.com/fac-patch
 // @supportURL      https://blog.chrxw.com/scripts.html
 // @contributionURL https://afdian.com/@chr233
-// @version         5.3
+// @version         5.4
 // @description:zh-CN  超级方便的添加购物车体验, 不用跳转商店页, 附带导入导出购物车与观察清单功能. 已适配 2026-12 新版 Steam 商店. 附购物车折扣到期时间、SteamDB 链接与 Steam 史低显示.
 // @description     Add to cart without redirect to cart page, also provide import/export cart and watchlist features. Patched for the 2026-12 Steam store update. Shows discount expiry, SteamDB links and Steam all-time low for cart items.
 // @author          Chr_
@@ -116,7 +116,13 @@
             watchNotInCart: "购物车中没有这一项",
             watchSummary: (a, d, b) => `新增 ${a} 项` + (d ? `，已在清单/重复 ${d} 项` : "") + (b ? `，无法识别 ${b} 行` : ""),
             watchFailures: "以下项目未处理成功：",
-            watchPlaceholder: "一行一条，支持商店链接 / steamdb 链接 / app/123 / sub/123 / bundle/123 / a/123 / s/123 / b/123 / 纯数字 AppID；# 后面可写备注。"
+            watchPlaceholder: "一行一条，支持商店链接 / steamdb 链接 / app/123 / sub/123 / bundle/123 / a/123 / s/123 / b/123 / 纯数字 AppID；# 后面可写备注。",
+            cartTab: "购物车",
+            selectAll: "全选",
+            watchSelected: (n) => `观察已选 (${n})`,
+            toCartSelected: (n) => `选中 → 购物车 (${n})`,
+            cartLoading: "读取购物车…",
+            moreTools: "批量工具（导入 / 导出 / 送礼 / 清空购物车）"
         },
         EN: {
             langName: "English",
@@ -207,7 +213,13 @@
             watchNotInCart: "Item is not in the cart",
             watchSummary: (a, d, b) => `Added ${a}` + (d ? `, ${d} already present/duplicate` : "") + (b ? `, ${b} unreadable line(s)` : ""),
             watchFailures: "The following items could not be processed:",
-            watchPlaceholder: "One entry per line. Store links / steamdb links / app/123 / sub/123 / bundle/123 / a/123 / s/123 / b/123 / bare AppID; text after # is a comment."
+            watchPlaceholder: "One entry per line. Store links / steamdb links / app/123 / sub/123 / bundle/123 / a/123 / s/123 / b/123 / bare AppID; text after # is a comment.",
+            cartTab: "Cart",
+            selectAll: "Select all",
+            watchSelected: (n) => `Watch selected (${n})`,
+            toCartSelected: (n) => `Move selected → Cart (${n})`,
+            cartLoading: "Loading cart…",
+            moreTools: "Batch tools (import / export / gift / clear cart)"
         },
     };
 
@@ -375,7 +387,7 @@
         if (!storeLanguage) storeLanguage = "english";
     }
 
-    const G_Objs = {};
+    const G_Objs = { cartSel: new Set(), watchSel: new Set() };
 
     /* ==================== FAC_CORE_START (pure watchlist logic; tests extract this block) ==================== */
     function watchKindOf(raw) {
@@ -931,7 +943,11 @@
         tabCart.type = "button";
         tabCart.className = "fac_tab on";
         tabCart.dataset.tab = "cart";
-        tabCart.textContent = "🛒 " + (language === "EN" ? "Cart" : "购物车");
+        const cartN = document.createElement("b");
+        cartN.className = "fac_cart-n";
+        cartN.textContent = "0";
+        tabCart.appendChild(document.createTextNode("🛒 " + t("cartTab") + " "));
+        tabCart.appendChild(cartN);
         const tabWatch = document.createElement("button");
         tabWatch.type = "button";
         tabWatch.className = "fac_tab";
@@ -944,21 +960,90 @@
         tabBar.appendChild(tabCart);
         tabBar.appendChild(tabWatch);
 
+        const mkPaneBtn = (act, handler) => {
+            const b = document.createElement("button");
+            b.type = "button";
+            b.className = "fac_smallbtn";
+            b.dataset.act = act;
+            b.addEventListener("click", () => handler(act));
+            return b;
+        };
+        const mkSelectAll = (cls, onChange) => {
+            const l = document.createElement("label");
+            l.className = "fac_selall";
+            const i = document.createElement("input");
+            i.type = "checkbox";
+            i.className = "fac_cb " + cls;
+            i.addEventListener("change", () => onChange(i.checked));
+            const s = document.createElement("span");
+            s.textContent = t("selectAll");
+            l.appendChild(i);
+            l.appendChild(s);
+            return l;
+        };
+
+        // ---- 购物车页签 (与观察清单相同的列表样式) ----
         const cartPane = document.createElement("div");
         cartPane.className = "fac_tabpane fac_tabpane-cart";
-        cartPane.appendChild(btnArea);
-        cartPane.appendChild(genBr());
-        cartPane.appendChild(inputBox);
-        cartPane.appendChild(genBr());
-        cartPane.appendChild(btnArea2);
 
-        const dealsBox = document.createElement("div");
-        dealsBox.className = "fac_deals";
-        cartPane.appendChild(genBr());
-        cartPane.appendChild(dealsBox);
-        G_Objs.dealsBox = dealsBox;
+        const cartHead = document.createElement("div");
+        cartHead.className = "fac_watch-head";
+        const cartTitle = document.createElement("b");
+        cartTitle.textContent = t("cartTab");
+        const cartSub = document.createElement("span");
+        cartSub.className = "fac_watch-sub fac_cart-sub";
+        const cartRef = document.createElement("button");
+        cartRef.type = "button";
+        cartRef.className = "fac_deals-refresh fac_cart-refresh";
+        cartRef.title = t("reloadDesc");
+        cartRef.textContent = "↻";
+        cartRef.addEventListener("click", () => refreshDeals(true));
+        cartHead.appendChild(cartTitle);
+        cartHead.appendChild(cartSub);
+        cartHead.appendChild(cartRef);
 
-        // 观察清单面板
+        const cartActions = document.createElement("div");
+        cartActions.className = "fac_watch-actions";
+        cartActions.appendChild(mkSelectAll("fac_cart-all", (checked) => {
+            const keys = (dealState.deals || []).map((d) => d.key);
+            G_Objs.cartSel = new Set(checked ? keys : []);
+            renderDeals();
+        }));
+        const cartWatchSelBtn = mkPaneBtn("cart-watch-selected", uiCartAction);
+        const cartWatchSelFmt = t("watchSelected");
+        cartWatchSelBtn.textContent = typeof cartWatchSelFmt === "function" ? cartWatchSelFmt(0) : String(cartWatchSelFmt);
+        cartWatchSelBtn.title = t("watchAddTitle");
+        cartWatchSelBtn.disabled = true;
+        const cartWatchAllBtn = mkPaneBtn("cart-watch-all", uiCartAction);
+        cartWatchAllBtn.textContent = t("watchAllFromCart");
+        cartWatchAllBtn.title = t("watchAddTitle");
+        cartActions.appendChild(cartWatchSelBtn);
+        cartActions.appendChild(cartWatchAllBtn);
+
+        const cartList = document.createElement("div");
+        cartList.className = "fac_watch-list fac_cart-list";
+
+        cartPane.appendChild(cartHead);
+        cartPane.appendChild(cartActions);
+        cartPane.appendChild(cartList);
+
+        // 旧版批量工具收进折叠区, 保留导入/导出/送礼/清空购物车等功能
+        const moreTools = document.createElement("details");
+        moreTools.className = "fac_more";
+        const moreSummary = document.createElement("summary");
+        moreSummary.textContent = t("moreTools");
+        moreTools.appendChild(moreSummary);
+        const moreBody = document.createElement("div");
+        moreBody.className = "fac_more-body";
+        moreBody.appendChild(btnArea);
+        moreBody.appendChild(genBr());
+        moreBody.appendChild(inputBox);
+        moreBody.appendChild(genBr());
+        moreBody.appendChild(btnArea2);
+        moreTools.appendChild(moreBody);
+        cartPane.appendChild(moreTools);
+
+        // ---- 观察清单页签 ----
         const watchPane = document.createElement("div");
         watchPane.className = "fac_tabpane fac_tabpane-watch";
         watchPane.hidden = true;
@@ -974,27 +1059,35 @@
 
         const watchActions = document.createElement("div");
         watchActions.className = "fac_watch-actions";
-        const mkWatchBtn = (act, label, title) => {
-            const b = document.createElement("button");
-            b.type = "button";
-            b.className = "fac_smallbtn";
-            b.dataset.act = act;
-            b.textContent = label;
-            if (title) b.title = title;
-            b.addEventListener("click", () => uiWatchAction(act));
-            return b;
-        };
-        watchActions.appendChild(mkWatchBtn("all-to-cart", t("watchAllToCart"), t("watchToCartTitle")));
-        watchActions.appendChild(mkWatchBtn("all-from-cart", t("watchAllFromCart"), t("watchAddTitle")));
+        watchActions.appendChild(mkSelectAll("fac_watch-all", (checked) => {
+            const keys = watchState.items.map((it) => it.key);
+            G_Objs.watchSel = new Set(checked ? keys : []);
+            renderWatchlist();
+        }));
+        const watchToCartSelBtn = mkPaneBtn("watch-to-cart-selected", uiWatchAction);
+        const toCartSelFmt = t("toCartSelected");
+        watchToCartSelBtn.textContent = typeof toCartSelFmt === "function" ? toCartSelFmt(0) : String(toCartSelFmt);
+        watchToCartSelBtn.title = t("watchToCartTitle");
+        watchToCartSelBtn.disabled = true;
+        const watchAllToCartBtn = mkPaneBtn("all-to-cart", uiWatchAction);
+        watchAllToCartBtn.textContent = t("watchAllToCart");
+        watchAllToCartBtn.title = t("watchToCartTitle");
+        watchActions.appendChild(watchToCartSelBtn);
+        watchActions.appendChild(watchAllToCartBtn);
 
         const watchList = document.createElement("div");
-        watchList.className = "fac_watch-list";
+        watchList.className = "fac_watch-list fac_watch-items";
 
         const watchIo = document.createElement("div");
         watchIo.className = "fac_watch-actions fac_watch-io";
-        watchIo.appendChild(mkWatchBtn("export", t("watchExport")));
-        watchIo.appendChild(mkWatchBtn("import", t("watchImport")));
-        watchIo.appendChild(mkWatchBtn("clear", t("watchClear")));
+        const mkIoBtn = (act, label) => {
+            const b = mkPaneBtn(act, uiWatchAction);
+            b.textContent = label;
+            return b;
+        };
+        watchIo.appendChild(mkIoBtn("export", t("watchExport")));
+        watchIo.appendChild(mkIoBtn("import", t("watchImport")));
+        watchIo.appendChild(mkIoBtn("clear", t("watchClear")));
 
         const watchBox = genTxt(GM_getValue("fac_watch_text") ?? "", t("watchPlaceholder"));
         watchBox.className = "fac_inputbox fac_watch-text";
@@ -1081,9 +1174,9 @@
         setInterval(() => {
             if (!fastAddCartPanel.isConnected || !dealState.deals.length) return;
             applyRowMarks();
-            const dbox = document.querySelector(".fac_deals");
+            const dbox = document.querySelector(".fac_cart-list");
             if (dbox && !dbox.firstChild) renderDeals();
-            for (const b of document.querySelectorAll(".fac_deals .fac_badge[data-end-ts]")) {
+            for (const b of document.querySelectorAll(".fac_cart-list .fac_badge[data-end-ts], .fac_watch-list .fac_badge[data-end-ts]")) {
                 const endTs = Number(b.dataset.endTs) || 0;
                 if (!endTs) continue;
                 const label = "⏳ " + remainLabel(endTs);
@@ -2537,18 +2630,25 @@
         await showAlert(t("watchImportDone"), summary, res.added.length > 0 || res.invalid === 0);
     }
 
+    async function uiCartAction(act) {
+        if (act === "cart-watch-all") {
+            await uiMoveCartToWatchlist(null);
+            return;
+        }
+        if (act === "cart-watch-selected") {
+            const keys = Array.from(G_Objs.cartSel || []);
+            if (keys.length) await uiMoveCartToWatchlist(keys);
+            return;
+        }
+    }
+
     async function uiWatchAction(act) {
-        if (act === "all-from-cart") {
-            const res = await moveCartToWatchlist(null, {});
-            if (res.error) {
-                await showAlert(t("tips"), res.error, false);
-                return;
-            }
-            if (res.failed.length) await showWatchFailures(t("watchMovedTitle"), res.failed);
-            if (res.moved.length) {
-                if (typeof G_Objs.setWatchTab === "function") G_Objs.setWatchTab("watch");
-                reloadSoon();
-            }
+        if (act === "watch-to-cart-selected") {
+            const keys = Array.from(G_Objs.watchSel || []);
+            if (!keys.length) return;
+            const res = await moveWatchlistToCart(keys, {});
+            if (res.failed.length) await showWatchFailures(t("watchRestoredTitle"), res.failed);
+            if (res.restored.length) reloadSoon();
             return;
         }
         if (act === "all-to-cart") {
@@ -2563,13 +2663,31 @@
     }
 
     function renderWatchlist() {
+        const keys = watchState.items.map((it) => it.key);
+        if (!G_Objs.watchSel) G_Objs.watchSel = new Set();
+        for (const k of Array.from(G_Objs.watchSel)) {
+            if (keys.indexOf(k) === -1) G_Objs.watchSel.delete(k);
+        }
+        const nSel = G_Objs.watchSel.size;
+
         const count = document.querySelector(".fac_watch-n");
         if (count) count.textContent = String(watchState.items.length);
         const sub = document.querySelector(".fac_watch-sub");
         if (sub) sub.textContent = watchState.items.length
             ? watchState.items.length + (language === "EN" ? " item(s)" : " 项")
             : "";
-        const list = document.querySelector(".fac_watch-list");
+        const all = document.querySelector(".fac_watch-all");
+        if (all) all.checked = keys.length > 0 && nSel === keys.length;
+        const selBtn = document.querySelector('[data-act="watch-to-cart-selected"]');
+        if (selBtn) {
+            const fmt = t("toCartSelected");
+            selBtn.textContent = typeof fmt === "function" ? fmt(nSel) : String(fmt);
+            selBtn.disabled = nSel === 0;
+        }
+        const allBtn = document.querySelector('[data-act="all-to-cart"]');
+        if (allBtn) allBtn.disabled = keys.length === 0;
+
+        const list = document.querySelector(".fac_watch-items");
         if (!list) return;
         while (list.firstChild) list.removeChild(list.firstChild);
         if (!watchState.items.length) {
@@ -2581,8 +2699,21 @@
         }
         for (const it of watchState.items) {
             const row = document.createElement("div");
-            row.className = "fac_watch-item";
+            row.className = "fac_item fac_watch-item";
             row.dataset.key = it.key;
+
+            const cb = document.createElement("input");
+            cb.type = "checkbox";
+            cb.className = "fac_cb fac_watch-cb";
+            cb.dataset.key = it.key;
+            cb.checked = G_Objs.watchSel.has(it.key);
+            cb.title = t("selectAll");
+            cb.addEventListener("change", () => {
+                if (cb.checked) G_Objs.watchSel.add(it.key);
+                else G_Objs.watchSel.delete(it.key);
+                renderWatchlist();
+            });
+            row.appendChild(cb);
 
             const nameEl = document.createElement("a");
             nameEl.className = "fac_watch-name";
@@ -2613,6 +2744,7 @@
             if (it.endTs) {
                 const badge = document.createElement("span");
                 badge.className = "fac_badge fac_badge--" + dealSeverity(it.endTs);
+                badge.dataset.endTs = String(it.endTs);
                 badge.textContent = "⏳ " + remainLabel(it.endTs);
                 badge.title = "折扣到期: " + absTime(it.endTs);
                 row.appendChild(badge);
@@ -3063,53 +3195,83 @@
         };
     }
 
-    /* ---------- 面板里的优惠列表 ---------- */
+    /* ---------- 购物车页签的商品列表 (优惠 + 多选 + ☆ 观察) ---------- */
+    function updateCartSelectUI() {
+        const deals = dealState.deals || [];
+        const keys = deals.map((d) => d.key);
+        if (!G_Objs.cartSel) G_Objs.cartSel = new Set();
+        for (const k of Array.from(G_Objs.cartSel)) {
+            if (keys.indexOf(k) === -1) G_Objs.cartSel.delete(k);
+        }
+        const n = G_Objs.cartSel.size;
+        const tabN = document.querySelector(".fac_cart-n");
+        if (tabN) tabN.textContent = String(keys.length);
+        const sub = document.querySelector(".fac_cart-sub");
+        if (sub) {
+            sub.textContent = dealState.loading
+                ? t("cartLoading")
+                : dealState.error
+                    ? dealState.error
+                    : keys.length + (language === "EN" ? " item(s)" : " 项");
+        }
+        const all = document.querySelector(".fac_cart-all");
+        if (all) all.checked = keys.length > 0 && n === keys.length;
+        const selBtn = document.querySelector('[data-act="cart-watch-selected"]');
+        if (selBtn) {
+            const fmt = t("watchSelected");
+            selBtn.textContent = typeof fmt === "function" ? fmt(n) : String(fmt);
+            selBtn.disabled = n === 0;
+        }
+        const allBtn = document.querySelector('[data-act="cart-watch-all"]');
+        if (allBtn) allBtn.disabled = keys.length === 0 || dealState.loading;
+    }
+
     function renderDeals() {
-        const box = document.querySelector(".fac_deals");
+        const box = document.querySelector(".fac_cart-list");
+        updateCartSelectUI();
         if (!box) return;
         while (box.firstChild) box.removeChild(box.firstChild);
 
-        const head = document.createElement("div");
-        head.className = "fac_deals-head";
-        const title = document.createElement("b");
-        title.textContent = "购物车优惠";
-        head.appendChild(title);
-        const sub = document.createElement("span");
-        sub.className = "fac_deals-sub";
-        if (dealState.loading) sub.textContent = "读取中…";
-        else if (dealState.error) sub.textContent = dealState.error;
-        else if (dealState.deals.length) sub.textContent = dealState.deals.length + " 项 · 折扣到期 / SteamDB / 史低";
-        head.appendChild(sub);
-        const ref = document.createElement("button");
-        ref.type = "button";
-        ref.className = "fac_deals-refresh";
-        ref.title = "刷新优惠信息";
-        ref.textContent = "↻";
-        ref.addEventListener("click", () => refreshDeals(true));
-        head.appendChild(ref);
-        box.appendChild(head);
-
-        if (dealState.error) return;
-        if (!dealState.loading && !dealState.deals.length) {
+        if (dealState.error) {
+            const err = document.createElement("div");
+            err.className = "fac_watch-empty";
+            err.textContent = dealState.error;
+            box.appendChild(err);
+            return;
+        }
+        if (dealState.loading && !(dealState.deals || []).length) {
+            const loading = document.createElement("div");
+            loading.className = "fac_watch-empty";
+            loading.textContent = t("cartLoading");
+            box.appendChild(loading);
+            return;
+        }
+        if (!dealState.deals.length) {
             const empty = document.createElement("div");
-            empty.className = "fac_deals-empty";
+            empty.className = "fac_watch-empty";
             empty.textContent = "购物车为空";
             box.appendChild(empty);
             return;
         }
         for (const d of dealState.deals) {
             const row = document.createElement("div");
-            row.className = "fac_deal";
+            row.className = "fac_item fac_deal";
             row.dataset.key = d.key;
 
-            const db = document.createElement("a");
-            db.className = "fac_db";
-            db.href = dbUrlFor(d.kind, d.id);
-            db.target = "_blank";
-            db.rel = "noopener noreferrer";
-            db.title = "SteamDB 价格历史";
-            db.innerHTML = DB_SVG;
-            row.appendChild(db);
+            const cb = document.createElement("input");
+            cb.type = "checkbox";
+            cb.className = "fac_cb fac_cart-cb";
+            cb.dataset.key = d.key;
+            cb.checked = G_Objs.cartSel.has(d.key);
+            cb.title = t("selectAll");
+            cb.addEventListener("change", () => {
+                if (cb.checked) G_Objs.cartSel.add(d.key);
+                else G_Objs.cartSel.delete(d.key);
+                renderDeals();
+            });
+            row.appendChild(cb);
+
+            row.appendChild(makeDbMark(d));
 
             const nameEl = document.createElement(d.storePath ? "a" : "span");
             nameEl.className = "fac_deal-name";
@@ -3120,6 +3282,11 @@
                 nameEl.rel = "noopener noreferrer";
             }
             row.appendChild(nameEl);
+
+            const idEl = document.createElement("span");
+            idEl.className = "fac_deal-id";
+            idEl.textContent = d.key;
+            row.appendChild(idEl);
 
             if (d.pct) {
                 const pct = document.createElement("span");
@@ -3563,7 +3730,16 @@ textarea.fac_inputbox {
 .fac_watch-actions { display:flex; flex-wrap:wrap; gap:6px; margin:4px 0; }
 .fac_watch-io { margin-top:6px; }
 .fac_watch-list { margin:4px 0; }
-.fac_watch-item { display:flex; align-items:center; flex-wrap:wrap; gap:6px; padding:4px 0; border-bottom:1px dashed rgba(255,255,255,.08); font-size:12px; }
+.fac_item { display:flex; align-items:center; flex-wrap:wrap; gap:6px; padding:4px 0; border-bottom:1px dashed rgba(255,255,255,.08); font-size:12px; }
+.fac_cb { margin:0 2px 0 0; cursor:pointer; vertical-align:middle; }
+.fac_selall { display:inline-flex; align-items:center; gap:4px; color:#c7d5e0; font-size:11px; cursor:pointer; }
+.fac_smallbtn:disabled { opacity:.45; cursor:default; }
+.fac_deal-id { color:#8f98a0; font-size:11px; }
+.fac_more { margin-top:8px; border-top:1px solid rgba(255,255,255,.12); padding-top:6px; font-size:12px; color:#8f98a0; }
+.fac_more summary { cursor:pointer; color:#8f98a0; font-size:12px; }
+.fac_more summary:hover { color:#c7d5e0; }
+.fac_more-body { margin-top:6px; }
+.fac_cart-refresh { margin-left:auto; }
 .fac_watch-name { color:#66c0f4; font-weight:600; text-decoration:none; max-width:100%; overflow:hidden; text-overflow:ellipsis; }
 .fac_watch-name:hover { text-decoration:underline; }
 .fac_watch-id { color:#8f98a0; font-size:11px; }
