@@ -20,7 +20,7 @@ npm test
 ## 安裝
 
 1. Chrome 已安裝 Tampermonkey。
-2. 用 Chrome 開啟腳本的 `.user.js`（拖進 Chrome 視窗，或在本機以 `python3 -m http.server 8123 --bind 127.0.0.1` 起服務後開 `http://127.0.0.1:8123/<script>/<script>.user.js`）。
+2. 用 Chrome 開啟腳本的 `.user.js`（拖進 Chrome 視窗，或在 repo 根目錄執行 `just run` 起本機伺服器後開 `http://127.0.0.1:8123/<script>/<script>.user.js`；`just` 可列出所有指令）。
 3. Tampermonkey 會顯示安裝頁，按「安裝」。若為更新同一腳本，會直接覆蓋舊版。
 4. 啟用前先停用/移除同名或功能重疊的舊腳本，避免兩個面板或重複徽章。
 
