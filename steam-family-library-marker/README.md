@@ -1,10 +1,20 @@
-# Steam 家庭库已有游戏标记 (Cliencer Goge) — 1.36 修正版
+# Steam 家庭库已有游戏标记 (Cliencer Goge) — 1.38 修正版
 
 原始腳本：GreasyFork [#491817 Steam 家庭库已有游戏标记](https://greasyfork.org/zh-CN/scripts/491817-steam-%E5%AE%B6%E5%BA%AD%E5%BA%93%E5%B7%B2%E6%9C%89%E6%B8%B8%E6%88%8F%E6%A0%87%E8%AE%B0) v1.32（最後更新 2025-10-28），作者 **Cliencer Goge**，GPLv3。
 2026-11/12 Steam 商店更新（移除 `webapi_token`、逐步換成 React 頁面）後失效；本版重接資料層與被移除的頁面 API，原功能與 UI 保留，並在 1.34 修掉語言限定與表格 UI 問題、1.35 加入購物車頁家庭庫高亮（含 bundle 展開比對）。
 
 - 安裝檔：`steam-family-library-marker.user.js`
 - 相對原版的 diff：`patch.diff`；原版備份：`original/Steam-Family-Library-Marker-1.32.user.js`
+
+## 1.37–1.38 更新（購物車：本人已擁有 vs 家庭共享、防閃爍、徽章不重疊）
+
+- **本人已擁有不算家庭庫**：以 `GameInfo[appid].owners.includes(saves.steamid)` 判別本人已擁有，與「家庭庫其他成員擁有」分開：
+  - 家庭庫（其他成員）擁有 → 綠色徽章 `家庭库已有 X/Y`＋列高亮（`familyOnly / 全部`）。
+  - 只有本人已擁有 → 灰藍徽章 `已拥有 X/Y`，**不計入**「家庭庫已有」、不觸發綠色列高亮（Steam bundle 不會向你收已擁有項目的費用）。
+  - 單一遊戲：`在家庭库中`（家庭）／`已拥有`（本人）；tooltip 分列 `已拥有（本人）`、`家庭库已有（成員名）`、`未拥有`。
+  - 實測：Mina the Hollower + Titan Souls → Titan Souls 本人已擁有、挖掘者米娜由「貢啊丸」家庭庫擁有 → 徽章 `家庭库已有 1/2`（不計 Titan Souls）＋列高亮；Denshattack! + Haste 與 Vampire Survivors x In Stars and Time 都只有本人已擁有的那一款 → `已拥有 1/2`、不列高亮。
+- **不再閃爍**：標記更新改為 idempotent（class / text / title 沒變就不寫 DOM）；MutationObserver 忽略自身徽章與 `.fac_marks` 的變動、移除 `characterData` 監聽。實測穩定後 2.6 秒內徽章 DOM 變動 = 0（之前每次 setTimeout 自觸發無限重寫造成閃爍）。
+- **徽章不再重疊「包含 N 個項目 / Includes N items」**：徽章改放在標題元素之後自成一行（`insertAdjacentElement('afterend')`、`width:max-content`、`margin-top:4px`），不在標題 div 內與文字擠在同一行；實測徽章下緣 y=536、包含文字上緣 y=544（8px 間距），無重疊。
 
 ## 1.36 更新（Tampermonkey sandbox 修正）
 
@@ -60,9 +70,10 @@
 
 - **1.34**：英文首頁 `?l=english`、日文首頁 `?l=japanese`、英文／簡中新版願望單都出現「我的家庭库 15430」按鈕（英文選單 aria 為 `Store menu`、日文 `ストアメニュー`）；按鈕 anchor／svg／count 的 Computed color 皆 `rgb(255,255,255)`，hover 後不變。購買動態對話框在 946px 視窗實測 906px 寬、表格 868×638、無水平滾動；預設 148 列（86 綠色）、「全部」15,430 列、搜尋正常。
 
-**未驗證 / 限制**：此帳號目前的首頁、搜尋、詳情頁仍是舊商店版，所以新版 React 的首頁/搜尋/詳情頁標記選擇器（若之後全面改版）還沒對應；新版願望單與新版購物車已支援。舊版願望單（`#wishlist_ctn`）因帳號已切新版而沒實測，但邏輯保留。
+**未驗證 / 限制**：此帳號目前的首頁、搜尋、詳情頁仍是舊商店版，所以新版 React 的首頁/搜尋/詳情頁標記選擇器（若之後全面改版）還沒對應；新版願望單與新版購物車已支援（1.37–1.38 進一步區分本人已擁有與家庭共享）。舊版願望單（`#wishlist_ctn`）因帳號已切新版而沒實測，但邏輯保留。
 
 - **1.35**：購物車 3 個 bundle 的展開比對與三列高亮（2/2、1/2、1/2）皆實測通過（見上方 1.35 更新）；中文／英文的移除字樣 fallback 已具備。
+- **1.37–1.38**：ego lite 登入帳號／sandbox 模擬實測：Mina + Titan Souls `家庭库已有 1/2`（本人 Titan Souls 排除、家庭 挖掘者米娜），另兩個 bundle `已拥有 1/2` 不列高亮；穩定後 2.6 秒徽章 DOM 變動 0；徽章與「包含」文字無重疊（8px gap）。
 
 ## 安裝
 

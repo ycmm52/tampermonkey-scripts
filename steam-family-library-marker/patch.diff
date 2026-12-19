@@ -1,19 +1,21 @@
 --- a/Steam-Family-Library-Marker-1.32.user.js
 +++ b/steam-family-library-marker.user.js
-@@ -1,8 +1,11 @@
+@@ -1,8 +1,13 @@
  // ==UserScript==
  // @name         Steam 家庭库已有游戏标记
  // @namespace    http://tampermonkey.net/
 -// @version      1.32
-+// @version      1.36
++// @version      1.38
  // @description  能够自动扫描你的家庭库库存，并在Steam游戏页面标记，包括主页、搜索页、详情页、愿望单、分类页，同时支持在其乐社区显示。
 +// @description  2026-12 修正版：改用商店同源 /um protobuf 网关（无需 webapi_token），并适配新版 React 愿望单。
 +// @description  1.35：購物車頁標記家庭庫已有遊戲；bundle 會解析內含實際遊戲逐一比對。
 +// @description  1.36：改用 unsafeWindow 讀取頁面 globals，修正 Tampermonkey sandbox 下購物車標記失效。
++// @description  1.37：購物車比對區分「本人已擁有」與「家庭庫其他成員擁有」；本人已擁有的遊戲不計入「家庭庫已有」。
++// @description  1.38：防止重繪迴圈閃爍（idempotent 更新＋忽略自身 mutation）；家庭庫徽章改為標題下方獨立一行，不與「包含…」文字重疊。
  // @author       Cliencer Goge
  // @match        https://store.steampowered.com/*
  // @match        https://keylol.com/*
-@@ -12,10 +15,10 @@
+@@ -12,10 +17,10 @@
  // @grant        GM_setValue
  // @grant        GM_deleteValue
  // @grant        GM_xmlhttpRequest
@@ -26,7 +28,7 @@
  
  /**
   * Skipped minification because the original files appears to be already minified.
-@@ -45,6 +48,357 @@
+@@ -45,6 +50,360 @@
  
  
  
@@ -101,9 +103,12 @@
 +      '#fac_family_dynamic_root a{color:#66c0f4;text-decoration:none;}',
 +      '#fac_family_dynamic_root a:hover{text-decoration:underline;}',
 +      '.fac_family_cart_hit{background:rgba(6,207,190,.10) !important;box-shadow:inset 3px 0 0 #06cfbe;border-radius:4px;}',
-+      '.fac_family_cart_flag{display:inline-flex;align-items:center;margin-left:8px;padding:1px 6px;border-radius:3px;background:#06cfbe;color:#0b1a1f;font-size:11px;font-weight:700;line-height:16px;vertical-align:middle;white-space:nowrap;}',
++      '.fac_family_cart_flag{display:inline-flex;align-items:center;margin:4px 0 0 0;padding:1px 6px;border-radius:3px;background:#06cfbe;color:#0b1a1f;font-size:11px;font-weight:700;line-height:16px;vertical-align:middle;white-space:nowrap;width:max-content;max-width:100%;}',
 +      '.fac_family_cart_app_hit{color:#06cfbe !important;font-weight:600;}',
-+      '.fac_family_cart_app_hit::after{content:" \2713";font-weight:700;}'
++      '.fac_family_cart_app_hit::after{content:" \2713";font-weight:700;}',
++      '.fac_family_cart_flag.fac_family_cart_self{background:#3d6a8a;color:#ffffff;}',
++      '.fac_family_cart_app_self{color:#c7d5e0 !important;font-weight:600;}',
++      '.fac_family_cart_app_self::after{content:" \\2713";font-weight:700;}'
 +    ].join('\n');
 +    (document.head || document.documentElement).appendChild(st);
 +}
@@ -384,7 +389,7 @@
  var dialog,appid,observer
  var isNewUser = false
  var isupdate = false
-@@ -52,12 +406,13 @@
+@@ -52,12 +411,13 @@
  readstorage()
  //console.log(saves)
  const url = window.location.host + window.location.pathname;
@@ -404,7 +409,7 @@
      }
      if(saves.steamid != steamid){
          console.log(saves.noPrompt)
-@@ -183,13 +538,13 @@
+@@ -183,13 +543,13 @@
  
  
      init()
@@ -424,7 +429,7 @@
          let innerText
          if (saves.noPrompt == null || saves.noPrompt == false){
              if(saves.familyGameList.GameList.length == 0){
-@@ -256,11 +611,11 @@
+@@ -256,11 +616,11 @@
          observer.observe(document, {childList: true, subtree: true});
  
      }
@@ -438,7 +443,7 @@
          observer_4()
          var search_results = document.getElementById('search_results')
          observer = new MutationObserver((mutations, obs) => {
-@@ -288,28 +643,33 @@
+@@ -288,28 +648,33 @@
  
  
      }
@@ -492,7 +497,7 @@
          let lists = document.body.querySelectorAll("div.ImpressionTrackedElement")
              lists.forEach(function(bar){
                  addflag(bar.querySelector('a'))
-@@ -346,27 +706,29 @@
+@@ -346,27 +711,29 @@
      }
  
      function init(){
@@ -531,7 +536,7 @@
          }
          function btnonclick(){
              let temp_isAutoScan = saves.settings.isAutoScan
-@@ -398,44 +760,103 @@
+@@ -398,44 +765,103 @@
              })
              observer_5()
              function showFamilyGames(){
@@ -662,7 +667,7 @@
                          //添加查看游戏的逻辑
                          showFamilyGames()
                          setting_block.Dismiss()
-@@ -515,6 +936,264 @@
+@@ -515,6 +941,304 @@
              }
          }
      }
@@ -805,8 +810,11 @@
 +        rowEl.classList.remove('fac_family_cart_hit');
 +        var flags = rowEl.querySelectorAll('.fac_family_cart_flag');
 +        for(var i=0;i<flags.length;i++) flags[i].remove();
-+        var hits = rowEl.querySelectorAll('.fac_family_cart_app_hit');
-+        for(var j=0;j<hits.length;j++) hits[j].classList.remove('fac_family_cart_app_hit');
++        var hits = rowEl.querySelectorAll('.fac_family_cart_app_hit, .fac_family_cart_app_self');
++        for(var j=0;j<hits.length;j++){
++            hits[j].classList.remove('fac_family_cart_app_hit');
++            hits[j].classList.remove('fac_family_cart_app_self');
++        }
 +        delete rowEl.dataset.facFamilyCartKey;
 +    }
 +    function facApplyCartMarks(){
@@ -814,50 +822,76 @@
 +        if(!rows.length) return;
 +        var items = facCartItemsFromSsr();
 +        if(!items.length) return;
++        var fl = saves.familyGameList;
++        var mySid = String(saves.steamid || (typeof steamid !== 'undefined' ? steamid : '') || (typeof AUTH !== 'undefined' && AUTH.steamid) || '');
++        var nameMap = (saves.familyInfo && saves.familyInfo.steamIdtoName) || {};
 +        var used = {};
 +        for(var r=0;r<rows.length;r++){
 +            var rowEl = rows[r];
 +            var item = facCartMatchItem(rowEl, items, used);
 +            if(!item){ if(rowEl.dataset.facFamilyCartKey) facCleanupCartRow(rowEl); continue; }
 +            used[item.id] = true;
-+            var key = item.id + '|' + item.name + '|' + saves.familyGameList.GameList.length;
++            var key = item.id + '|' + item.name + '|' + fl.GameList.length + '|' + mySid;
 +            if(rowEl.dataset.facFamilyCartKey && rowEl.dataset.facFamilyCartKey !== key) facCleanupCartRow(rowEl);
-+            rowEl.dataset.facFamilyCartKey = key;
-+            var fl = saves.familyGameList;
-+            var owned = [], missing = [];
++            if(rowEl.dataset.facFamilyCartKey !== key) rowEl.dataset.facFamilyCartKey = key;
++
++            var familyOnly = [], selfOwned = [], missing = [];
 +            for(var a=0;a<item.apps.length;a++){
 +                var appid = item.apps[a];
-+                if(fl.GameList.indexOf(appid) >= 0 && fl.GameInfo[appid]) owned.push(appid);
-+                else missing.push(appid);
++                var info = fl.GameInfo[appid];
++                if(info && fl.GameList.indexOf(appid) >= 0){
++                    var owners = info.owners || [];
++                    if(mySid && owners.indexOf(mySid) >= 0) selfOwned.push(appid);
++                    else familyOnly.push(appid);
++                }else{
++                    missing.push(appid);
++                }
 +            }
-+            if(!owned.length){ facCleanupCartRow(rowEl); continue; }
-+            rowEl.classList.add('fac_family_cart_hit');
++            if(!familyOnly.length && !selfOwned.length){ facCleanupCartRow(rowEl); continue; }
++
++            var isFamily = familyOnly.length > 0;
++            rowEl.classList.toggle('fac_family_cart_hit', isFamily);
++
 +            var host = facCartTitleHost(rowEl, item.name);
 +            if(!host) continue;
 +            var flag = rowEl.querySelector('.fac_family_cart_flag');
 +            if(!flag){
 +                flag = document.createElement('span');
 +                flag.className = 'fac_family_cart_flag';
-+                var marks = host.querySelector(':scope > .fac_marks');
-+                if(marks) host.insertBefore(flag, marks); else host.appendChild(flag);
++                // 放在標題元素之後（自成一行），避免覆蓋/擠壓下方的「包含 N 個項目」文字
++                if(host.parentElement) host.insertAdjacentElement('afterend', flag);
++                else rowEl.appendChild(flag);
 +            }
-+            flag.textContent = item.apps.length <= 1 ? '在家庭库中' : ('家庭库已有 ' + owned.length + '/' + item.apps.length);
++            var wantText = (item.apps.length <= 1)
++                ? (isFamily ? '在家庭库中' : '已拥有')
++                : (isFamily ? ('家庭库已有 ' + familyOnly.length + '/' + item.apps.length)
++                            : ('已拥有 ' + selfOwned.length + '/' + item.apps.length));
++            var wantClass = 'fac_family_cart_flag' + (isFamily ? '' : ' fac_family_cart_self');
++            if(flag.className !== wantClass) flag.className = wantClass;
++            if(flag.textContent !== wantText) flag.textContent = wantText;
 +            var lines = [];
-+            owned.forEach(function(ap){
++            selfOwned.forEach(function(ap){
 +                var g = fl.GameInfo[ap];
-+                var owners = (g && g.owners) || [];
-+                lines.push('已拥有：' + ((g && g.name) || item.names[ap] || ('App ' + ap)) + (owners.length ? '（' + owners.length + ' 位成员）' : ''));
++                lines.push('已拥有（本人）：' + ((g && g.name) || item.names[ap] || ('App ' + ap)));
++            });
++            familyOnly.forEach(function(ap){
++                var g = fl.GameInfo[ap];
++                var owners = ((g && g.owners) || []).filter(function(o){ return o !== mySid; })
++                    .map(function(o){ return nameMap[o] || o; });
++                lines.push('家庭库已有：' + ((g && g.name) || item.names[ap] || ('App ' + ap)) + (owners.length ? '（' + owners.join('、') + '）' : ''));
 +            });
 +            missing.forEach(function(ap){
 +                lines.push('未拥有：' + (item.names[ap] || ('App ' + ap)));
 +            });
-+            flag.title = lines.join('\n');
++            var wantTitle = lines.join('\n');
++            if(flag.title !== wantTitle) flag.title = wantTitle;
++
 +            var anchors = rowEl.querySelectorAll('a[href*="/app/"]');
 +            for(var x=0;x<anchors.length;x++){
 +                var mm = (anchors[x].getAttribute('href') || '').match(/\/app\/(\d+)/);
 +                var aid = mm ? Number(mm[1]) : 0;
-+                if(aid && owned.indexOf(aid) >= 0) anchors[x].classList.add('fac_family_cart_app_hit');
-+                else anchors[x].classList.remove('fac_family_cart_app_hit');
++                anchors[x].classList.toggle('fac_family_cart_app_hit', !!(aid && familyOnly.indexOf(aid) >= 0));
++                anchors[x].classList.toggle('fac_family_cart_app_self', !!(aid && selfOwned.indexOf(aid) >= 0));
 +            }
 +        }
 +    }
@@ -868,12 +902,23 @@
 +        function run(){ try { facApplyCartMarks(); } catch(e){ console.error('[FAC-family] cart mark failed', e); } }
 +        run();
 +        try {
-+            var mo = new MutationObserver(function(){
++            var mo = new MutationObserver(function(muts){
++                var relevant = false;
++                for(var mi=0; mi<muts.length; mi++){
++                    var m = muts[mi], target = m.target;
++                    if(target && target.nodeType === 1 && target.closest && (target.closest('.fac_family_cart_flag') || target.closest('.fac_marks'))) continue;
++                    var nodes = [];
++                    for(var ai=0; ai<m.addedNodes.length; ai++) nodes.push(m.addedNodes[ai]);
++                    for(var ri=0; ri<m.removedNodes.length; ri++) nodes.push(m.removedNodes[ri]);
++                    if(nodes.length && nodes.every(function(n){ return n.nodeType === 1 && n.classList && (n.classList.contains('fac_family_cart_flag') || n.classList.contains('fac_marks')); })) continue;
++                    relevant = true; break;
++                }
++                if(!relevant) return;
 +                if(pending) return;
 +                pending = true;
 +                setTimeout(function(){ pending = false; run(); }, 120);
 +            });
-+            mo.observe(document.body || document.documentElement, { childList: true, subtree: true, characterData: true });
++            mo.observe(document.body || document.documentElement, { childList: true, subtree: true });
 +        } catch(e){}
 +        setInterval(run, 1500);
 +    }
@@ -927,7 +972,7 @@
      function observer_6(){
          let block = document.getElementById('wishlist_ctn')
          if(block){
-@@ -638,7 +1317,12 @@
+@@ -638,7 +1362,12 @@
              flag.innerHTML = '在家庭库中&nbsp;&nbsp;'
              flag.style = "background:url('data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAsAAAAKCAYAAABi8KSDAAAAGXRFWHRTb2Z0d2FyZQBBZG9iZSBJbWFnZVJlYWR5ccllPAAAAyJpVFh0WE1MOmNvbS5hZG9iZS54bXAAAAAAADw/eHBhY2tldCBiZWdpbj0i77u/IiBpZD0iVzVNME1wQ2VoaUh6cmVTek5UY3prYzlkIj8+IDx4OnhtcG1ldGEgeG1sbnM6eD0iYWRvYmU6bnM6bWV0YS8iIHg6eG1wdGs9IkFkb2JlIFhNUCBDb3JlIDUuMy1jMDExIDY2LjE0NTY2MSwgMjAxMi8wMi8wNi0xNDo1NjoyNyAgICAgICAgIj4gPHJkZjpSREYgeG1sbnM6cmRmPSJodHRwOi8vd3d3LnczLm9yZy8xOTk5LzAyLzIyLXJkZi1zeW50YXgtbnMjIj4gPHJkZjpEZXNjcmlwdGlvbiByZGY6YWJvdXQ9IiIgeG1sbnM6eG1wPSJodHRwOi8vbnMuYWRvYmUuY29tL3hhcC8xLjAvIiB4bWxuczp4bXBNTT0iaHR0cDovL25zLmFkb2JlLmNvbS94YXAvMS4wL21tLyIgeG1sbnM6c3RSZWY9Imh0dHA6Ly9ucy5hZG9iZS5jb20veGFwLzEuMC9zVHlwZS9SZXNvdXJjZVJlZiMiIHhtcDpDcmVhdG9yVG9vbD0iQWRvYmUgUGhvdG9zaG9wIENTNiAoV2luZG93cykiIHhtcE1NOkluc3RhbmNlSUQ9InhtcC5paWQ6OUNDNzBFNTUyMUM0MTFFNDk1REVFODRBNUU5RjA2MUYiIHhtcE1NOkRvY3VtZW50SUQ9InhtcC5kaWQ6OUNDNzBFNTYyMUM0MTFFNDk1REVFODRBNUU5RjA2MUYiPiA8eG1wTU06RGVyaXZlZEZyb20gc3RSZWY6aW5zdGFuY2VJRD0ieG1wLmlpZDo5Q0M3MEU1MzIxQzQxMUU0OTVERUU4NEE1RTlGMDYxRiIgc3RSZWY6ZG9jdW1lbnRJRD0ieG1wLmRpZDo5Q0M3MEU1NDIxQzQxMUU0OTVERUU4NEE1RTlGMDYxRiIvPiA8L3JkZjpEZXNjcmlwdGlvbj4gPC9yZGY6UkRGPiA8L3g6eG1wbWV0YT4gPD94cGFja2V0IGVuZD0iciI/Pv3vUKAAAAAlSURBVHjaYvz//z8DsYARpFhISAivjnfv3jGSp3jUGeQ4AyDAADZHNe2nyOBrAAAAAElFTkSuQmCC') no-repeat 4px 4px #06cfbe"
              if(insertBeforeStyle){
@@ -941,7 +986,7 @@
              }else{
                  node.appendChild(flag);
              }
-@@ -743,184 +1427,140 @@
+@@ -743,184 +1472,140 @@
      if(isdialog){
          ShowConfirmDialog('提示','即将开始扫描，请确认已加入一个有效的家庭组，否则脚本可能会出错，扫描期间不要关闭浏览器，耐心等待！','好的，开始扫描').done(()=>{
              dialog = ShowBlockingWaitDialog('正在扫描家庭组库存...')
