@@ -1,10 +1,19 @@
-# Steam 家庭库已有游戏标记 (Cliencer Goge) — 1.33 修正版
+# Steam 家庭库已有游戏标记 (Cliencer Goge) — 1.34 修正版
 
 原始腳本：GreasyFork [#491817 Steam 家庭库已有游戏标记](https://greasyfork.org/zh-CN/scripts/491817-steam-%E5%AE%B6%E5%BA%AD%E5%BA%93%E5%B7%B2%E6%9C%89%E6%B8%B8%E6%88%8F%E6%A0%87%E8%AE%B0) v1.32（最後更新 2025-10-28），作者 **Cliencer Goge**，GPLv3。
-2026-11/12 Steam 商店更新（移除 `webapi_token`、逐步換成 React 頁面）後失效；本版只重接資料層與被移除的頁面 API，原功能與 UI 保留。
+2026-11/12 Steam 商店更新（移除 `webapi_token`、逐步換成 React 頁面）後失效；本版重接資料層與被移除的頁面 API，原功能與 UI 保留，並在 1.34 修掉語言限定與表格 UI 問題。
 
 - 安裝檔：`steam-family-library-marker.user.js`
 - 相對原版的 diff：`patch.diff`；原版備份：`original/Steam-Family-Library-Marker-1.32.user.js`
+
+## 1.34 更新
+
+- **語言無關的頁首選單定位**：原本用 `div[aria-label="商店菜单"]`，英文／日文頁面是 `Store menu`／`ストアメニュー`，所以按鈕在非中文頁面不會出現。改成找可見的 `div[role="navigation"]` 中同時含 `/wishlist` 與 `/cart` 連結的容器（找不到再退回連結父層 fallback）。英文、日文、簡中、新版願望單皆實測出現按鈕。
+- **按鈕顏色統一**：頁首「我的家庭库」按鈕的圖示、文字、數字全部 `#ffffff`（hover 也是白色），不再有灰／白多色混在一起。
+- **語言參數完整對應**：`GetSharedLibraryApps` 的 `language` 依 `#application_config`／`window.Config.LANGUAGE`／`<html lang>` 對應（英、日、繁中、德、法、西、義、葡、俄、泰、越、韓…），後備改為 `english`，不再一律 `schinese`。
+- **家庭库游戏购买动态**：
+  - 預設只列 **近 30 天**（目前 148 筆，其中 86 筆綠色新增），可按「全部 (15430)」切換；支援依遊戲名稱、購買者、AppID 即時搜尋。
+  - 對話框改為 `min(1180px, 96vw)` 自適應、表格 `max-height: 66vh`、表頭 sticky、深色配色、列高精簡，無水平滾動；不用再從 15,430 列慢慢滑。
 
 ## 為什麼壞
 
@@ -35,6 +44,8 @@
 - **舊搜尋頁**：49 列不再拋錯，家庭遊戲（艾爾登法環、黑夜君臨、黃金樹幽影、Morbid 等）有標記。
 - **舊詳情頁** `/app/1245620/`：出現「在家庭库中」與 banner「您的 Steam 家庭库中已有《艾尔登法环》」、「查看贡献者」按鈕。
 - **新 `/cart/` 頁**：無錯、頁首按鈕正常。
+
+- **1.34**：英文首頁 `?l=english`、日文首頁 `?l=japanese`、英文／簡中新版願望單都出現「我的家庭库 15430」按鈕（英文選單 aria 為 `Store menu`、日文 `ストアメニュー`）；按鈕 anchor／svg／count 的 Computed color 皆 `rgb(255,255,255)`，hover 後不變。購買動態對話框在 946px 視窗實測 906px 寬、表格 868×638、無水平滾動；預設 148 列（86 綠色）、「全部」15,430 列、搜尋正常。
 
 **未驗證 / 限制**：此帳號目前的首頁、搜尋、詳情頁仍是舊商店版，所以新版 React 的首頁/搜尋/詳情頁標記選擇器（若之後全面改版）還沒對應；本次只適配了已是新版的願望單（以及不會崩潰的購物車/其他頁）。舊版願望單（`#wishlist_ctn`）因帳號已切新版而沒實測，但邏輯保留。
 

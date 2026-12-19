@@ -5,7 +5,7 @@
  // @name         Steam 家庭库已有游戏标记
  // @namespace    http://tampermonkey.net/
 -// @version      1.32
-+// @version      1.33
++// @version      1.34
  // @description  能够自动扫描你的家庭库库存，并在Steam游戏页面标记，包括主页、搜索页、详情页、愿望单、分类页，同时支持在其乐社区显示。
 +// @description  2026-12 修正版：改用商店同源 /um protobuf 网关（无需 webapi_token），并适配新版 React 愿望单。
  // @author       Cliencer Goge
@@ -22,7 +22,7 @@
  
  /**
   * Skipped minification because the original files appears to be already minified.
-@@ -45,6 +45,299 @@
+@@ -45,6 +45,352 @@
  
  
  
@@ -56,6 +56,11 @@
 +
 +
 +// ===== 2026-12 patch helpers (Steam removed webapi_token; use same-origin /um protobuf gateway) =====
++function facEscHtml(s) {
++    return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
++        return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
++    });
++}
 +function facEnsureStyle() {
 +    if (document.getElementById('fac_family_style')) return;
 +    var st = document.createElement('style');
@@ -64,6 +69,7 @@
 +      '.fac_dlg_overlay{position:fixed;inset:0;z-index:2147483000;background:rgba(0,0,0,.72);display:flex;align-items:center;justify-content:center;padding:20px;box-sizing:border-box;}',
 +      '.fac_dlg_box{background:linear-gradient(180deg,#2a3f5a 0%,#1b2838 100%);color:#c7d5e0;border:1px solid #3d5a78;border-radius:6px;box-shadow:0 12px 48px rgba(0,0,0,.7);width:520px;max-width:96vw;max-height:92vh;display:flex;flex-direction:column;font-family:"Motiva Sans",Arial,"Microsoft YaHei",sans-serif;}',
 +      '.fac_dlg_wide{width:700px;}',
++      '.fac_dlg_xwide{width:min(1180px,96vw);}',
 +      '.fac_dlg_head{display:flex;align-items:center;justify-content:space-between;padding:14px 18px 8px;font-size:19px;font-weight:600;color:#fff;}',
 +      '.fac_dlg_close{background:none;border:0;color:#8ba6c1;font-size:22px;line-height:1;cursor:pointer;padding:0 4px;}',
 +      '.fac_dlg_close:hover{color:#fff;}',
@@ -79,7 +85,16 @@
 +      '@keyframes facspin{to{transform:rotate(360deg);}}',
 +      '.fac_dlg_body .btn_green_steamui{display:inline-block;background:linear-gradient(90deg,#06b4a0,#06cfbe);color:#0b1a1f;font-weight:600;padding:5px 10px;border-radius:3px;cursor:pointer;margin:2px 6px;font-size:13px;}',
 +      '.fac_dlg_body .price_option_input{vertical-align:middle;width:auto;height:auto;}',
-+      '.fac_family_flag{display:inline-flex;align-items:center;margin-left:8px;padding:1px 6px;border-radius:3px;background:#06cfbe;color:#0b1a1f;font-size:11px;font-weight:700;line-height:16px;vertical-align:middle;white-space:nowrap;}'
++      '.fac_family_flag{display:inline-flex;align-items:center;margin-left:8px;padding:1px 6px;border-radius:3px;background:#06cfbe;color:#0b1a1f;font-size:11px;font-weight:700;line-height:16px;vertical-align:middle;white-space:nowrap;}',
++      '#fac_family_dynamic_root table{width:100%;border-collapse:collapse;font-size:13px;line-height:1.35;}',
++      '#fac_family_dynamic_root th{position:sticky;top:0;z-index:1;background:#2a3f5a;color:#dbe6f0;border:1px solid #3d5a78;padding:6px 8px;text-align:center;white-space:nowrap;}',
++      '#fac_family_dynamic_root td{border:1px solid #31465f;padding:5px 8px;vertical-align:middle;color:#c7d5e0;}',
++      '#fac_family_dynamic_root td.fac_g_date,#fac_family_dynamic_root td.fac_g_owner{white-space:nowrap;}',
++      '#fac_family_dynamic_root tr.fac_g_new{background:rgba(0,168,96,.30);}',
++      '#fac_family_dynamic_root tr:hover{background:rgba(255,255,255,.07);}',
++      '#fac_family_dynamic_root tr.fac_g_new:hover{background:rgba(0,168,96,.42);}',
++      '#fac_family_dynamic_root a{color:#66c0f4;text-decoration:none;}',
++      '#fac_family_dynamic_root a:hover{text-decoration:underline;}'
 +    ].join('\n');
 +    (document.head || document.documentElement).appendChild(st);
 +}
@@ -111,7 +126,7 @@
 +    var overlay = document.createElement('div');
 +    overlay.className = 'fac_dlg_overlay';
 +    var box = document.createElement('div');
-+    box.className = 'fac_dlg_box' + (opt.wide ? ' fac_dlg_wide' : '');
++    box.className = 'fac_dlg_box' + (opt.xwide ? ' fac_dlg_xwide' : (opt.wide ? ' fac_dlg_wide' : ''));
 +    var h = facDialogHandle();
 +    var isClosed = false;
 +    function closeOverlay() {
@@ -175,7 +190,7 @@
 +
 +function ShowAlertDialog(title, html, okText, opts) {
 +    var buttons = [{ text: okText || '好的', value: 'OK', kind: 'primary' }];
-+    return facMakeDialog({ title: title, html: html, subTitle: opts && opts.strSubTitle, buttons: buttons, wide: true });
++    return facMakeDialog({ title: title, html: html, subTitle: opts && opts.strSubTitle, buttons: buttons, wide: true, xwide: !!(opts && opts.xwide) });
 +}
 +
 +function ShowBlockingWaitDialog(title) {
@@ -225,12 +240,50 @@
 +function getStoreLanguage() {
 +    try { var ac = document.getElementById('application_config'); if (ac) { var j = JSON.parse(ac.getAttribute('data-config') || '{}'); if (j.LANGUAGE) return j.LANGUAGE; } } catch (e) {}
 +    try { if (window.Config && window.Config.LANGUAGE) return window.Config.LANGUAGE; } catch (e) {}
-+    var l = (document.documentElement.lang || '').toLowerCase();
-+    if (l.indexOf('zh') === 0) return 'schinese';
-+    if (l.indexOf('ja') === 0) return 'japanese';
-+    if (l.indexOf('ko') === 0) return 'koreana';
-+    if (l.indexOf('en') === 0) return 'english';
-+    return 'schinese';
++    var map = {
++        'zh-cn': 'schinese', 'zh-sg': 'schinese', 'zh': 'schinese',
++        'zh-tw': 'tchinese', 'zh-hk': 'tchinese', 'zh-mo': 'tchinese',
++        'ja': 'japanese', 'ko': 'koreana', 'en': 'english', 'fr': 'french', 'it': 'italian', 'de': 'german',
++        'es': 'spanish', 'es-419': 'latam', 'pt': 'portuguese', 'pt-br': 'brazilian', 'ru': 'russian',
++        'th': 'thai', 'vi': 'vietnamese', 'tr': 'turkish', 'pl': 'polish', 'uk': 'ukrainian', 'cs': 'czech',
++        'da': 'danish', 'nl': 'dutch', 'fi': 'finnish', 'nb': 'norwegian', 'no': 'norwegian', 'sv': 'swedish',
++        'hu': 'hungarian', 'ro': 'romanian', 'bg': 'bulgarian', 'el': 'greek', 'id': 'indonesian', 'ms': 'malay'
++    };
++    var l = (document.documentElement.lang || '').toLowerCase().replace(/_/g, '-');
++    if (map[l]) return map[l];
++    var base = l.split('-')[0];
++    if (map[base]) return map[base];
++    return 'english';
++}
++function facFindStoreMenu() {
++    var i, el;
++    var nodes = document.querySelectorAll('div[role="navigation"], div[aria-label]');
++    for (i = 0; i < nodes.length; i++) {
++        el = nodes[i];
++        try {
++            if (!el.getClientRects || el.getClientRects().length === 0) continue;
++            if (el.querySelector('a[href*="/wishlist"]') && el.querySelector('a[href*="/cart"]')) return el;
++        } catch (e) {}
++    }
++    var carts = document.querySelectorAll('a[href*="/cart"]');
++    for (i = 0; i < carts.length; i++) {
++        var cart = carts[i];
++        if (!cart.getClientRects || cart.getClientRects().length === 0) continue;
++        var p = cart.parentElement;
++        for (var k = 0; k < 6 && p; k++) {
++            if (p.querySelector('a[href*="/wishlist"]')) return p;
++            p = p.parentElement;
++        }
++    }
++    return null;
++}
++function facMountSettingBtn(setting_btn) {
++    if (document.getElementById('setting_btn')) return true;
++    var menu = facFindStoreMenu();
++    if (!menu) return false;
++    if (menu.lastChild) menu.insertBefore(setting_btn, menu.lastChild);
++    else menu.appendChild(setting_btn);
++    return true;
 +}
 +function getServerTime() {
 +    try { if (typeof g_ServerTime !== 'undefined' && g_ServerTime) return Number(g_ServerTime); } catch (e) {}
@@ -322,7 +375,7 @@
  var dialog,appid,observer
  var isNewUser = false
  var isupdate = false
-@@ -52,12 +345,13 @@
+@@ -52,12 +398,13 @@
  readstorage()
  //console.log(saves)
  const url = window.location.host + window.location.pathname;
@@ -342,7 +395,7 @@
      }
      if(saves.steamid != steamid){
          console.log(saves.noPrompt)
-@@ -183,13 +477,13 @@
+@@ -183,13 +530,13 @@
  
  
      init()
@@ -362,7 +415,7 @@
          let innerText
          if (saves.noPrompt == null || saves.noPrompt == false){
              if(saves.familyGameList.GameList.length == 0){
-@@ -256,11 +550,11 @@
+@@ -256,11 +603,11 @@
          observer.observe(document, {childList: true, subtree: true});
  
      }
@@ -376,7 +429,7 @@
          observer_4()
          var search_results = document.getElementById('search_results')
          observer = new MutationObserver((mutations, obs) => {
-@@ -288,28 +582,29 @@
+@@ -288,28 +635,29 @@
  
  
      }
@@ -426,7 +479,7 @@
          let lists = document.body.querySelectorAll("div.ImpressionTrackedElement")
              lists.forEach(function(bar){
                  addflag(bar.querySelector('a'))
-@@ -346,15 +641,22 @@
+@@ -346,27 +694,29 @@
      }
  
      function init(){
@@ -435,22 +488,148 @@
          let setting_btn = document.createElement('a');
          setting_btn.className = "Focusable"
          setting_btn.id = "setting_btn"
-         setting_btn.style = "font-size:13px;font-weight:400;flex-direction:row; display:flex;align-items:center;cursor:pointer;gap:5px;padding: 0 10px;"
-         setting_btn.innerHTML = `<span style="display:flex; width:16px;margin-top:3px"><svg viewBox="0 0 24 24" fill="none"><path d="M7.81998 15.3333C6.2349 16.4298 5.14521 18.1062 4.78665 20H1.33331V15.3333C1.33331 14.0956 1.82498 12.9086 2.70015 12.0335C3.57532 11.1583 4.7623 10.6666 5.99998 10.6666C6.27492 10.6673 6.54929 10.6918 6.81998 10.74C6.71508 11.163 6.66357 11.5975 6.66665 12.0333C6.66944 13.2316 7.07572 14.3941 7.81998 15.3333ZM5.99998 8.69995C6.59332 8.69995 7.17334 8.52401 7.66669 8.19436C8.16004 7.86472 8.54456 7.39618 8.77162 6.848C8.99868 6.29982 9.05809 5.69662 8.94234 5.11468C8.82658 4.53274 8.54086 3.99819 8.1213 3.57863C7.70174 3.15907 7.16719 2.87335 6.58525 2.7576C6.00331 2.64184 5.40011 2.70125 4.85193 2.92831C4.30375 3.15538 3.83522 3.53989 3.50557 4.03324C3.17593 4.52659 2.99998 5.10661 2.99998 5.69995C2.9991 6.09416 3.0761 6.48467 3.22655 6.84904C3.377 7.21342 3.59795 7.54448 3.8767 7.82323C4.15545 8.10198 4.48652 8.32293 4.85089 8.47338C5.21526 8.62383 5.60577 8.70083 5.99998 8.69995ZM18 8.69995C18.5933 8.69995 19.1733 8.52401 19.6667 8.19436C20.16 7.86472 20.5446 7.39618 20.7716 6.848C20.9987 6.29982 21.0581 5.69662 20.9423 5.11468C20.8266 4.53274 20.5409 3.99819 20.1213 3.57863C19.7017 3.15907 19.1672 2.87335 18.5853 2.7576C18.0033 2.64184 17.4001 2.70125 16.8519 2.92831C16.3038 3.15538 15.8352 3.53989 15.5056 4.03324C15.1759 4.52659 15 5.10661 15 5.69995C14.9991 6.09416 15.0761 6.48467 15.2266 6.84904C15.377 7.21342 15.5979 7.54448 15.8767 7.82323C16.1554 8.10198 16.4865 8.32293 16.8509 8.47338C17.2153 8.62383 17.6058 8.70083 18 8.69995ZM21.3333 12.0666C20.896 11.6293 20.3761 11.2833 19.8038 11.0487C19.2316 10.814 18.6184 10.6955 18 10.7C17.725 10.7006 17.4507 10.7251 17.18 10.7733C17.2822 11.1855 17.3336 11.6086 17.3333 12.0333C17.338 13.243 16.9313 14.4185 16.18 15.3666C17.7651 16.4631 18.8547 18.1396 19.2133 20.0333H22.6666V15.3666C22.6756 14.1337 22.1963 12.9473 21.3333 12.0666Z" fill="currentColor"></path><path d="M12 14.7C12.5274 14.7 13.043 14.5436 13.4815 14.2506C13.92 13.9576 14.2618 13.5411 14.4637 13.0539C14.6655 12.5666 14.7183 12.0304 14.6154 11.5131C14.5125 10.9958 14.2585 10.5207 13.8856 10.1477C13.5127 9.77481 13.0375 9.52083 12.5202 9.41794C12.0029 9.31505 11.4668 9.36785 10.9795 9.56969C10.4922 9.77152 10.0757 10.1133 9.78273 10.5518C9.48971 10.9904 9.33331 11.5059 9.33331 12.0334C9.33331 12.7406 9.61426 13.4189 10.1144 13.919C10.6145 14.4191 11.2927 14.7 12 14.7ZM12 16.7C10.7623 16.7 9.57532 17.1917 8.70015 18.0669C7.82498 18.942 7.33331 20.129 7.33331 21.3667H16.6666C16.6666 20.129 16.175 18.942 15.2998 18.0669C14.4246 17.1917 13.2377 16.7 12 16.7Z" fill="currentColor"></path></svg>
+-        setting_btn.style = "font-size:13px;font-weight:400;flex-direction:row; display:flex;align-items:center;cursor:pointer;gap:5px;padding: 0 10px;"
+-        setting_btn.innerHTML = `<span style="display:flex; width:16px;margin-top:3px"><svg viewBox="0 0 24 24" fill="none"><path d="M7.81998 15.3333C6.2349 16.4298 5.14521 18.1062 4.78665 20H1.33331V15.3333C1.33331 14.0956 1.82498 12.9086 2.70015 12.0335C3.57532 11.1583 4.7623 10.6666 5.99998 10.6666C6.27492 10.6673 6.54929 10.6918 6.81998 10.74C6.71508 11.163 6.66357 11.5975 6.66665 12.0333C6.66944 13.2316 7.07572 14.3941 7.81998 15.3333ZM5.99998 8.69995C6.59332 8.69995 7.17334 8.52401 7.66669 8.19436C8.16004 7.86472 8.54456 7.39618 8.77162 6.848C8.99868 6.29982 9.05809 5.69662 8.94234 5.11468C8.82658 4.53274 8.54086 3.99819 8.1213 3.57863C7.70174 3.15907 7.16719 2.87335 6.58525 2.7576C6.00331 2.64184 5.40011 2.70125 4.85193 2.92831C4.30375 3.15538 3.83522 3.53989 3.50557 4.03324C3.17593 4.52659 2.99998 5.10661 2.99998 5.69995C2.9991 6.09416 3.0761 6.48467 3.22655 6.84904C3.377 7.21342 3.59795 7.54448 3.8767 7.82323C4.15545 8.10198 4.48652 8.32293 4.85089 8.47338C5.21526 8.62383 5.60577 8.70083 5.99998 8.69995ZM18 8.69995C18.5933 8.69995 19.1733 8.52401 19.6667 8.19436C20.16 7.86472 20.5446 7.39618 20.7716 6.848C20.9987 6.29982 21.0581 5.69662 20.9423 5.11468C20.8266 4.53274 20.5409 3.99819 20.1213 3.57863C19.7017 3.15907 19.1672 2.87335 18.5853 2.7576C18.0033 2.64184 17.4001 2.70125 16.8519 2.92831C16.3038 3.15538 15.8352 3.53989 15.5056 4.03324C15.1759 4.52659 15 5.10661 15 5.69995C14.9991 6.09416 15.0761 6.48467 15.2266 6.84904C15.377 7.21342 15.5979 7.54448 15.8767 7.82323C16.1554 8.10198 16.4865 8.32293 16.8509 8.47338C17.2153 8.62383 17.6058 8.70083 18 8.69995ZM21.3333 12.0666C20.896 11.6293 20.3761 11.2833 19.8038 11.0487C19.2316 10.814 18.6184 10.6955 18 10.7C17.725 10.7006 17.4507 10.7251 17.18 10.7733C17.2822 11.1855 17.3336 11.6086 17.3333 12.0333C17.338 13.243 16.9313 14.4185 16.18 15.3666C17.7651 16.4631 18.8547 18.1396 19.2133 20.0333H22.6666V15.3666C22.6756 14.1337 22.1963 12.9473 21.3333 12.0666Z" fill="currentColor"></path><path d="M12 14.7C12.5274 14.7 13.043 14.5436 13.4815 14.2506C13.92 13.9576 14.2618 13.5411 14.4637 13.0539C14.6655 12.5666 14.7183 12.0304 14.6154 11.5131C14.5125 10.9958 14.2585 10.5207 13.8856 10.1477C13.5127 9.77481 13.0375 9.52083 12.5202 9.41794C12.0029 9.31505 11.4668 9.36785 10.9795 9.56969C10.4922 9.77152 10.0757 10.1133 9.78273 10.5518C9.48971 10.9904 9.33331 11.5059 9.33331 12.0334C9.33331 12.7406 9.61426 13.4189 10.1144 13.919C10.6145 14.4191 11.2927 14.7 12 14.7ZM12 16.7C10.7623 16.7 9.57532 17.1917 8.70015 18.0669C7.82498 18.942 7.33331 20.129 7.33331 21.3667H16.6666C16.6666 20.129 16.175 18.942 15.2998 18.0669C14.4246 17.1917 13.2377 16.7 12 16.7Z" fill="currentColor"></path></svg>
 -        </span>我的家庭库<span style="color: #dcdedf;font-size: 10px;">${saves.familyGameList.GameList.length}</span>`
-+        </span>我的家庭库<span id="family_count_badge" style="color: #dcdedf;font-size: 10px;">${saves.familyGameList.GameList.length}</span>`
++        setting_btn.style = "display:flex;flex-direction:row;align-items:center;gap:5px;padding:0 10px;height:46px;box-sizing:border-box;font-size:13px;font-weight:400;line-height:1;color:#ffffff;text-decoration:none;cursor:pointer;white-space:nowrap;"
++        setting_btn.innerHTML = `<span style="display:flex;align-items:center;justify-content:center;width:16px;height:16px;flex:0 0 16px;color:#ffffff;"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" style="display:block;"><path d="M7.81998 15.3333C6.2349 16.4298 5.14521 18.1062 4.78665 20H1.33331V15.3333C1.33331 14.0956 1.82498 12.9086 2.70015 12.0335C3.57532 11.1583 4.7623 10.6666 5.99998 10.6666C6.27492 10.6673 6.54929 10.6918 6.81998 10.74C6.71508 11.163 6.66357 11.5975 6.66665 12.0333C6.66944 13.2316 7.07572 14.3941 7.81998 15.3333ZM5.99998 8.69995C6.59332 8.69995 7.17334 8.52401 7.66669 8.19436C8.16004 7.86472 8.54456 7.39618 8.77162 6.848C8.99868 6.29982 9.05809 5.69662 8.94234 5.11468C8.82658 4.53274 8.54086 3.99819 8.1213 3.57863C7.70174 3.15907 7.16719 2.87335 6.58525 2.7576C6.00331 2.64184 5.40011 2.70125 4.85193 2.92831C4.30375 3.15538 3.83522 3.53989 3.50557 4.03324C3.17593 4.52659 2.99998 5.10661 2.99998 5.69995C2.9991 6.09416 3.0761 6.48467 3.22655 6.84904C3.377 7.21342 3.59795 7.54448 3.8767 7.82323C4.15545 8.10198 4.48652 8.32293 4.85089 8.47338C5.21526 8.62383 5.60577 8.70083 5.99998 8.69995ZM18 8.69995C18.5933 8.69995 19.1733 8.52401 19.6667 8.19436C20.16 7.86472 20.5446 7.39618 20.7716 6.848C20.9987 6.29982 21.0581 5.69662 20.9423 5.11468C20.8266 4.53274 20.5409 3.99819 20.1213 3.57863C19.7017 3.15907 19.1672 2.87335 18.5853 2.7576C18.0033 2.64184 17.4001 2.70125 16.8519 2.92831C16.3038 3.15538 15.8352 3.53989 15.5056 4.03324C15.1759 4.52659 15 5.10661 15 5.69995C14.9991 6.09416 15.0761 6.48467 15.2266 6.84904C15.377 7.21342 15.5979 7.54448 15.8767 7.82323C16.1554 8.10198 16.4865 8.32293 16.8509 8.47338C17.2153 8.62383 17.6058 8.70083 18 8.69995ZM21.3333 12.0666C20.896 11.6293 20.3761 11.2833 19.8038 11.0487C19.2316 10.814 18.6184 10.6955 18 10.7C17.725 10.7006 17.4507 10.7251 17.18 10.7733C17.2822 11.1855 17.3336 11.6086 17.3333 12.0333C17.338 13.243 16.9313 14.4185 16.18 15.3666C17.7651 16.4631 18.8547 18.1396 19.2133 20.0333H22.6666V15.3666C22.6756 14.1337 22.1963 12.9473 21.3333 12.0666Z" fill="currentColor"></path><path d="M12 14.7C12.5274 14.7 13.043 14.5436 13.4815 14.2506C13.92 13.9576 14.2618 13.5411 14.4637 13.0539C14.6655 12.5666 14.7183 12.0304 14.6154 11.5131C14.5125 10.9958 14.2585 10.5207 13.8856 10.1477C13.5127 9.77481 13.0375 9.52083 12.5202 9.41794C12.0029 9.31505 11.4668 9.36785 10.9795 9.56969C10.4922 9.77152 10.0757 10.1133 9.78273 10.5518C9.48971 10.9904 9.33331 11.5059 9.33331 12.0334C9.33331 12.7406 9.61426 13.4189 10.1144 13.919C10.6145 14.4191 11.2927 14.7 12 14.7ZM12 16.7C10.7623 16.7 9.57532 17.1917 8.70015 18.0669C7.82498 18.942 7.33331 20.129 7.33331 21.3667H16.6666C16.6666 20.129 16.175 18.942 15.2998 18.0669C14.4246 17.1917 13.2377 16.7 12 16.7Z" fill="currentColor"></path></svg>
++        </span>我的家庭库<span id="family_count_badge" style="color:#ffffff;font-size:10px;line-height:1;margin-top:2px;">${saves.familyGameList.GameList.length}</span>`
          setting_btn.onclick = btnonclick
          plug();
 +        setInterval(function(){
 +            if(!document.getElementById('setting_btn')){
-+                var headding = document.querySelector('div[aria-label="商店菜单"]');
-+                if(headding) headding.insertBefore(setting_btn, headding.lastChild);
++                facMountSettingBtn(setting_btn);
 +            }
 +        }, 600);
  
  
  
-@@ -426,16 +728,16 @@
+ 
+ 
+         function plug(){
+-            let headding = document.querySelector('div[aria-label="商店菜单"]')
+-            if(headding){
+-                headding.insertBefore(setting_btn, headding.lastChild);
+-            }else{
+-                setTimeout(plug,200)
+-            }
++            if(facMountSettingBtn(setting_btn)) return;
++            setTimeout(plug,200)
+         }
+         function btnonclick(){
+             let temp_isAutoScan = saves.settings.isAutoScan
+@@ -398,44 +748,103 @@
+             })
+             observer_5()
+             function showFamilyGames(){
+-                let innerHTML = `
+-<div style="width: 800px; height: 400px; overflow: auto; padding: 10px;">
+-  <table style="width: 100%; border-collapse: collapse;">
+-    <thead>
+-      <tr style="background-color: #f9f9f9;">
+-        <th style="border: 1px solid #ddd; padding: 8px; text-align: center;">游戏名称</th>
+-        <th style="border: 1px solid #ddd; padding: 8px; text-align: center;">购入时间</th>
+-        <th style="border: 1px solid #ddd; padding: 8px; text-align: center;">购买者</th>
+-      </tr>
+-    </thead>
+-    <tbody>`
+-
+-                saves.familyGameList.GameList.forEach(appid=>{
+-                    innerHTML+=`<tr ${saves.lastupDateTime - saves.familyGameList.GameInfo[appid].time < 2592000 && saves.familyGameList.GameInfo[appid].owners.length == 1 ? 'style="background:green"':""}>
+-        <td style="border: 1px solid #ddd; padding: 8px;"><a href="https://store.steampowered.com/app/${appid}" target="_blank">${saves.familyGameList.GameInfo[appid].name}</a></td>
+-        <td style="border: 1px solid #ddd; padding: 8px;">${timestampToTime(saves.familyGameList.GameInfo[appid].time)}</td>
+-        <td style="border: 1px solid #ddd; padding: 8px;">${saves.familyInfo.steamIdtoName[saves.familyGameList.GameInfo[appid].owners.at(-1)]}</td>
+-      </tr>`
+-
+-                })
+-
+-                //<div class="apphub_AppIcon"><img src="https://cdn.cloudflare.steamstatic.com/steamcommunity/public/images/apps/${appid}/${saves.familyGameList.GameInfo[appid].icon_hash}.jpg"></div>
+-                innerHTML+=`</tbody></table></div>`
+-                ShowAlertDialog(`家庭库游戏购买动态`,innerHTML,'关闭',{strSubTitle:"绿色填充行代表家庭库中仅有一人购买，可以视为最新增加游戏（仅统计一个月内）。"})
++                var games = [];
++                var lu = saves.lastupDateTime || getServerTime();
++                saves.familyGameList.GameList.forEach(function(appid){
++                    var info = saves.familyGameList.GameInfo[appid];
++                    if(!info) return;
++                    var owners = info.owners || [];
++                    var t = info.time || 0;
++                    var ownerSid = owners.length ? owners[owners.length - 1] : '';
++                    games.push({
++                        appid: appid,
++                        name: info.name || ('App ' + appid),
++                        time: t,
++                        owner: (saves.familyInfo.steamIdtoName && saves.familyInfo.steamIdtoName[ownerSid]) || ownerSid || '-',
++                        recent: (lu - t < 2592000),
++                        isNew: (lu - t < 2592000 && owners.length === 1)
++                    });
++                });
++                games.sort(function(a, b){ return b.time - a.time; });
++                var recentGames = games.filter(function(g){ return g.recent; });
++
++                var innerHTML = `
++<div id="fac_family_dynamic_root">
++  <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
++    <div style="display:flex;gap:6px;">
++      <button type="button" class="fac_dlg_btn" id="fac_g_tab_recent"></button>
++      <button type="button" class="fac_dlg_btn" id="fac_g_tab_all"></button>
++    </div>
++    <input id="fac_g_search" type="search" autocomplete="off" placeholder="搜索游戏名称 / AppID…" style="flex:1 1 180px;min-width:140px;background:#16202c;border:1px solid #3d5a78;color:#c7d5e0;border-radius:3px;padding:6px 8px;font-size:13px;outline:none;">
++    <span id="fac_g_count" style="font-size:12px;color:#9fb3c8;white-space:nowrap;"></span>
++  </div>
++  <div id="fac_g_wrap" style="max-height:66vh;overflow:auto;border:1px solid #3d5a78;border-radius:4px;">
++    <table id="fac_family_dynamic_table">
++      <thead><tr><th style="width:auto;">游戏名称</th><th style="width:170px;">购入时间</th><th style="width:150px;">购买者</th></tr></thead>
++      <tbody id="fac_g_body"></tbody>
++    </table>
++  </div>
++</div>`;
++                ShowAlertDialog('家庭库游戏购买动态', innerHTML, '关闭', {strSubTitle: '绿色填充行代表家庭库中仅有一人购买，可以视为最新增加游戏（仅统计一个月内）。', xwide: true});
++
++                var root = document.getElementById('fac_family_dynamic_root');
++                if(!root) return;
++                var body = document.getElementById('fac_g_body');
++                var countEl = document.getElementById('fac_g_count');
++                var searchEl = document.getElementById('fac_g_search');
++                var tabRecent = document.getElementById('fac_g_tab_recent');
++                var tabAll = document.getElementById('fac_g_tab_all');
++                var activeTab = 'recent';
++                var searchTimer = null;
++
++                function rowHtml(g){
++                    return '<tr class="' + (g.isNew ? 'fac_g_new' : '') + '">' +
++                        '<td class="fac_g_name"><a href="https://store.steampowered.com/app/' + g.appid + '" target="_blank" rel="noopener noreferrer">' + facEscHtml(g.name) + '</a></td>' +
++                        '<td class="fac_g_date">' + facEscHtml(timestampToTime(g.time)) + '</td>' +
++                        '<td class="fac_g_owner">' + facEscHtml(g.owner) + '</td>' +
++                        '</tr>';
++                }
++                function render(){
++                    var q = (searchEl.value || '').trim().toLowerCase();
++                    var list;
++                    if(q){
++                        list = games.filter(function(g){
++                            return g.name.toLowerCase().indexOf(q) >= 0 || String(g.owner).toLowerCase().indexOf(q) >= 0 || String(g.appid).indexOf(q) >= 0;
++                        });
++                    }else{
++                        list = activeTab === 'recent' ? recentGames : games;
++                    }
++                    var html = '';
++                    for(var i = 0; i < list.length; i++) html += rowHtml(list[i]);
++                    if(!list.length) html = '<tr><td colspan="3" style="text-align:center;color:#9fb3c8;padding:18px;">没有符合条件的游戏</td></tr>';
++                    body.innerHTML = html;
++                    countEl.textContent = q ? ('符合 ' + list.length + ' 笔') : (activeTab === 'recent' ? ('近 30 天 ' + list.length + ' 笔') : ('全部 ' + list.length + ' 笔'));
++                    tabRecent.className = 'fac_dlg_btn' + (activeTab === 'recent' && !q ? ' fac_primary' : '');
++                    tabAll.className = 'fac_dlg_btn' + (activeTab === 'all' && !q ? ' fac_primary' : '');
++                }
++                tabRecent.textContent = '近 30 天 (' + recentGames.length + ')';
++                tabAll.textContent = '全部 (' + games.length + ')';
++                tabRecent.onclick = function(){ activeTab = 'recent'; searchEl.value = ''; render(); };
++                tabAll.onclick = function(){ activeTab = 'all'; searchEl.value = ''; render(); };
++                searchEl.addEventListener('input', function(){
++                    if(searchTimer) clearTimeout(searchTimer);
++                    searchTimer = setTimeout(render, 120);
++                });
++                render();
+             }
              function observer_5(){
                  let ctx = document.getElementById('Family_countChart')
                  if(ctx){
@@ -470,7 +649,7 @@
                          //添加查看游戏的逻辑
                          showFamilyGames()
                          setting_block.Dismiss()
-@@ -515,6 +817,53 @@
+@@ -515,6 +924,53 @@
              }
          }
      }
@@ -524,7 +703,7 @@
      function observer_6(){
          let block = document.getElementById('wishlist_ctn')
          if(block){
-@@ -638,7 +987,12 @@
+@@ -638,7 +1094,12 @@
              flag.innerHTML = '在家庭库中&nbsp;&nbsp;'
              flag.style = "background:url('data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAsAAAAKCAYAAABi8KSDAAAAGXRFWHRTb2Z0d2FyZQBBZG9iZSBJbWFnZVJlYWR5ccllPAAAAyJpVFh0WE1MOmNvbS5hZG9iZS54bXAAAAAAADw/eHBhY2tldCBiZWdpbj0i77u/IiBpZD0iVzVNME1wQ2VoaUh6cmVTek5UY3prYzlkIj8+IDx4OnhtcG1ldGEgeG1sbnM6eD0iYWRvYmU6bnM6bWV0YS8iIHg6eG1wdGs9IkFkb2JlIFhNUCBDb3JlIDUuMy1jMDExIDY2LjE0NTY2MSwgMjAxMi8wMi8wNi0xNDo1NjoyNyAgICAgICAgIj4gPHJkZjpSREYgeG1sbnM6cmRmPSJodHRwOi8vd3d3LnczLm9yZy8xOTk5LzAyLzIyLXJkZi1zeW50YXgtbnMjIj4gPHJkZjpEZXNjcmlwdGlvbiByZGY6YWJvdXQ9IiIgeG1sbnM6eG1wPSJodHRwOi8vbnMuYWRvYmUuY29tL3hhcC8xLjAvIiB4bWxuczp4bXBNTT0iaHR0cDovL25zLmFkb2JlLmNvbS94YXAvMS4wL21tLyIgeG1sbnM6c3RSZWY9Imh0dHA6Ly9ucy5hZG9iZS5jb20veGFwLzEuMC9zVHlwZS9SZXNvdXJjZVJlZiMiIHhtcDpDcmVhdG9yVG9vbD0iQWRvYmUgUGhvdG9zaG9wIENTNiAoV2luZG93cykiIHhtcE1NOkluc3RhbmNlSUQ9InhtcC5paWQ6OUNDNzBFNTUyMUM0MTFFNDk1REVFODRBNUU5RjA2MUYiIHhtcE1NOkRvY3VtZW50SUQ9InhtcC5kaWQ6OUNDNzBFNTYyMUM0MTFFNDk1REVFODRBNUU5RjA2MUYiPiA8eG1wTU06RGVyaXZlZEZyb20gc3RSZWY6aW5zdGFuY2VJRD0ieG1wLmlpZDo5Q0M3MEU1MzIxQzQxMUU0OTVERUU4NEE1RTlGMDYxRiIgc3RSZWY6ZG9jdW1lbnRJRD0ieG1wLmRpZDo5Q0M3MEU1NDIxQzQxMUU0OTVERUU4NEE1RTlGMDYxRiIvPiA8L3JkZjpEZXNjcmlwdGlvbj4gPC9yZGY6UkRGPiA8L3g6eG1wbWV0YT4gPD94cGFja2V0IGVuZD0iciI/Pv3vUKAAAAAlSURBVHjaYvz//z8DsYARpFhISAivjnfv3jGSp3jUGeQ4AyDAADZHNe2nyOBrAAAAAElFTkSuQmCC') no-repeat 4px 4px #06cfbe"
              if(insertBeforeStyle){
@@ -538,7 +717,7 @@
              }else{
                  node.appendChild(flag);
              }
-@@ -743,184 +1097,140 @@
+@@ -743,184 +1204,140 @@
      if(isdialog){
          ShowConfirmDialog('提示','即将开始扫描，请确认已加入一个有效的家庭组，否则脚本可能会出错，扫描期间不要关闭浏览器，耐心等待！','好的，开始扫描').done(()=>{
              dialog = ShowBlockingWaitDialog('正在扫描家庭组库存...')
