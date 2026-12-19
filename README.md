@@ -6,6 +6,7 @@
 | --- | --- | --- |
 | [steam-fast-add-cart](steam-fast-add-cart/) | Chr_ 的 Fast_Add_Cart 修正版：適配 2026-12 新版 Steam 商店，批量匯入/匯出購物車，觀察清單（購物車 ↔ 清單、匯入匯出），外加折扣到期時間、SteamDB 連結圖示、Steam 史低（ITAD） | [steam-fast-add-cart.user.js](steam-fast-add-cart/steam-fast-add-cart.user.js) |
 | [steam-family-library-marker](steam-family-library-marker/) | Cliencer Goge 的 Steam 家庭库已有游戏标记 1.39 修正版：適配 2026-11/12 移除 webapi_token 與新版 React 願望單／購物車，同源 /um protobuf 閘道；全語言頁首按鈕、單一白色按鈕配色、家庭庫購買動態自適應表格、購物車（含 bundle 展開）家庭庫高亮（本人已擁有排除、防閃爍、徽章新行不遮字、TM sandbox 修正） | [steam-family-library-marker.user.js](steam-family-library-marker/steam-family-library-marker.user.js) |
+| [steam-economy-enhancer-upgraded](steam-economy-enhancer-upgraded/) | TinyKiecoo 的 Steam Economy Enhancer Upgraded 7.10.0 TWD 修正版：依錢包幣別縮放預設價格上下限（TWD normal 5–250 等）、費用依步進四捨五入（TWD NT$1，對齊 Steam 2025-12 新制）、賣價／買價對齊步進、庫存快速販售改以一個步進降價（不再產生 NT$6.99） | [steam-economy-enhancer-upgraded.user.js](steam-economy-enhancer-upgraded/steam-economy-enhancer-upgraded.user.js) |
 
 ## 測試
 
@@ -29,7 +30,7 @@ npm test
 
 - 一個腳本一個資料夾：`<slug>/<slug>.user.js`、`README.md`。
 - 修補第三方腳本時：`patch.diff`（相對 `original/` 的 unified diff）、`original/` 放未改動的原版原始碼，並在標頭與 README 保留原作者與授權。
-- 修補版使用獨立 `@namespace`，並移除 upstream 的 `@updateURL` / `@downloadURL`，避免原作者的舊版把修正版蓋回去。
+- 修補版移除 upstream 的 `@updateURL` / `@downloadURL`，避免原作者的舊版把修正版蓋回去；`@namespace` 可沿用原值（如 `steam-family-library-marker`、`steam-economy-enhancer-upgraded`）讓 Tampermonkey 直接原位更新同一條目，或使用獨立值視為另一個腳本（需停用原版）。
 - Tag/版本：`@version` 用語意版本；說明改動寫在該腳本 README。
 
 ## 原腳本與致謝 / Credits
@@ -45,4 +46,7 @@ npm test
 - **oXnMe** — [Steam 购物车增强 (GreasyFork #599082)](https://greasyfork.org/zh-CN/scripts/599082)
   - [GreasyFork 個人頁](https://greasyfork.org/zh-CN/users/1609253-%E5%B0%8F%E7%8C%AB%E5%81%B7%E8%8F%8A) · [GitHub oXnMe](https://github.com/oXnMe)
   - 授權 MIT。`steam-fast-add-cart/` 的折扣到期／SteamDB 圖示／IsThereAnyDeal 史低呈現與暫存架 UI 概念、SteamDB 圖示 SVG 來源（使用者常稱 CycleNine 版）。
+- **TinyKiecoo** — [Steam Economy Enhancer Upgraded (GreasyFork #607638)](https://greasyfork.org/zh-TW/scripts/607638-steam-economy-enhancer-upgraded)
+  - [GitHub TinyKiecoo/Steam-Economy-Enhancer-Upgraded](https://github.com/TinyKiecoo/Steam-Economy-Enhancer-Upgraded) · 授權 MIT。`steam-economy-enhancer-upgraded/` 的原版來源。
+  - 上游原作 **Nuklon** — [Steam Economy Enhancer](https://github.com/Nuklon/Steam-Economy-Enhancer)（MIT）。
 - 本 repo：[github.com/ycmm52/tampermonkey-scripts](https://github.com/ycmm52/tampermonkey-scripts) — 修補整合與測試（AGPL-3.0 / GPLv3 / MIT，依各腳本原授權）。

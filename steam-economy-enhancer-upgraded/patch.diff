@@ -1,0 +1,315 @@
+--- a/Steam-Economy-Enhancer-Upgraded-7.9.2.user.js
++++ b/steam-economy-enhancer-upgraded.user.js
+@@ -4,8 +4,9 @@
+ // @namespace          https://github.com/TinyKiecoo
+ // @author             TinyKiecoo
+ // @license            MIT
+-// @version            7.9.2
++// @version            7.10.0
+ // @description        Enhances the Steam Inventory and Steam Market.
++// @description        TWD / whole-unit fix: currency-aware price defaults, fee rounding and quick-sell price steps.
+ // @description:zh-CN  增强 Steam 库存、社区市场和交易报价。
+ // @description:ru     Улучшает инвентарь, торговую площадку и предложения обмена Steam.
+ // @match              https://steamcommunity.com/id/*/inventory*
+@@ -21,8 +22,6 @@
+ // @homepageURL        https://github.com/TinyKiecoo/Steam-Economy-Enhancer-Upgraded
+ // @homepage           https://github.com/TinyKiecoo/Steam-Economy-Enhancer-Upgraded
+ // @supportURL         https://github.com/TinyKiecoo/Steam-Economy-Enhancer-Upgraded/issues
+-// @downloadURL https://update.greasyfork.org/scripts/607638/Steam%20Economy%20Enhancer%20Upgraded.user.js
+-// @updateURL https://update.greasyfork.org/scripts/607638/Steam%20Economy%20Enhancer%20Upgraded.meta.js
+ // ==/UserScript==
+ 
+ /*
+@@ -54,6 +53,12 @@
+  * SOFTWARE.
+  */
+ 
++/*
++ * Patched 7.10.0 (https://github.com/ycmm52/tampermonkey-scripts): TWD / whole-unit market fixes —
++ * currency-scaled default price limits, step-rounded fees (matching Steam's 2025-12 rules),
++ * step-aligned seller prices and quick-sell undercuts by one wallet price step.
++ */
++
+ /* disable some eslint rules until the code is cleaned up */
+ /* global unsafeWindow, jQuery, async, localforage */
+ /* eslint no-undef: off */
+@@ -112,8 +117,69 @@
+         ...Object.fromEntries(inventoryButtonSettings.map(setting => [setting.key, 1]))
+     };
+ 
++    //#region Currency price rules
++    // SEE_TWD_CORE_START
++    // Steam's 2025-12 market rules: these currencies trade in whole major units and round
++    // fees half-up to that unit; every other currency still works in single cents and floors fees.
++    const CURRENCY_ROUND_UNITS = { TWD: 1, JPY: 1, IDR: 1, UAH: 1, CLP: 1, COP: 1, KZT: 1, UYU: 1, CRC: 5, KRW: 10, VND: 500 };
++    const PRICE_SETTING_NAMES = new Set([
++        'SETTING_MIN_NORMAL_PRICE', 'SETTING_MAX_NORMAL_PRICE',
++        'SETTING_MIN_FOIL_PRICE', 'SETTING_MAX_FOIL_PRICE',
++        'SETTING_MIN_MISC_PRICE', 'SETTING_MAX_MISC_PRICE',
++        'SETTING_PRICE_MIN_LIST_PRICE'
++    ]);
++    let walletPriceStep = 1;      // smallest price step in minor units (100 = one whole unit)
++    let walletPriceScale = 1;     // scales the USD-centric built-in default price limits for this wallet
++    let walletRoundsFees = false; // fees round half-up to the step instead of truncating
++
++    function seeCurrencyStep(currencyCode) {
++        return (CURRENCY_ROUND_UNITS[String(currencyCode || '').toUpperCase()] || 0) * 100 || 1;
++    }
++
++    function seeRoundFeeToStep(rawAmount, step, rounded) {
++        const units = Number(rawAmount) / step;
++        return (rounded ? Math.floor(units + 0.5) : Math.floor(units)) * step;
++    }
++
++    function seeFeeAmounts(receivedAmount, steamFeePercent, publisherFeePercent, baseFee, minFee) {
++        const steam = Math.max(seeRoundFeeToStep(receivedAmount * steamFeePercent + baseFee, walletPriceStep, walletRoundsFees), minFee);
++        const publisher = publisherFeePercent > 0 ? Math.max(seeRoundFeeToStep(receivedAmount * publisherFeePercent, walletPriceStep, walletRoundsFees), minFee) : 0;
++        return { steam_fee: steam, publisher_fee: publisher, fees: steam + publisher, amount: receivedAmount + steam + publisher };
++    }
++
++    function seeUndercutPrice(lowestPrice, feeMinimum, marketMinimum) {
++        const candidate = lowestPrice - walletPriceStep;
++        return candidate >= marketMinimum + 2 * feeMinimum ? candidate : null;
++    }
++
++    function seeFloorPriceToStep(price) {
++        return Math.floor(price / walletPriceStep) * walletPriceStep;
++    }
++
++    function seeRoundPriceToStep(price) {
++        return Math.round(price / walletPriceStep) * walletPriceStep;
++    }
++
++    function seeDefaultPriceValue(name, defaultValue, scale) {
++        return PRICE_SETTING_NAMES.has(name) ? Math.round(defaultValue * scale * 1e6) / 1e6 : defaultValue;
++    }
++
++    function setWalletCurrency(currencyCode) {
++        walletPriceStep = seeCurrencyStep(currencyCode);
++        walletPriceScale = walletPriceStep;
++        walletRoundsFees = walletPriceStep > 1;
++    }
++    // SEE_TWD_CORE_END
++    //#endregion
++
+     function getSettingWithDefault(name) {
+-        return getLocalStorageItem(name) ?? (name in settingDefaults ? settingDefaults[name] : null);
++        const stored = getLocalStorageItem(name);
++        if (stored != null) {
++            return stored;
++        }
++        // Price limits in settingDefaults are written for cent currencies (USD); scale them
++        // for whole-unit wallets (e.g. TWD → NT$5/250 instead of $0.05/2.50).
++        return name in settingDefaults ? seeDefaultPriceValue(name, settingDefaults[name], walletPriceScale) : null;
+     }
+ 
+     function setSetting(name, value) {
+@@ -127,6 +193,22 @@
+     }
+     //#endregion
+ 
++    // Test hooks for the offline regression suite (npm test); harmless in the browser.
++    if (typeof unsafeWindow !== 'undefined') {
++        unsafeWindow.__SEE_TEST__ = {
++            currencyStep: seeCurrencyStep,
++            roundFeeToStep: seeRoundFeeToStep,
++            feeAmounts: seeFeeAmounts,
++            undercutPrice: seeUndercutPrice,
++            floorPriceToStep: seeFloorPriceToStep,
++            roundPriceToStep: seeRoundPriceToStep,
++            defaultPriceValue: seeDefaultPriceValue,
++            setWalletCurrency,
++            getSettingWithDefault,
++            walletState: () => ({ step: walletPriceStep, scale: walletPriceScale, roundsFees: walletRoundsFees })
++        };
++    }
++
+     injectSettingsStyles();
+ 
+     // The SSR market has neither the legacy DOM nor GetCurrencyCode/g_rgWalletInfo.
+@@ -1072,6 +1154,9 @@
+         const priceFormatters = new Map();
+         const seed = readMarketSeed();
+         const walletCurrency = seed.queries.find(q => q.queryKey[0] === 'CurrentUserWalletDetails')?.state.data?.currency_code || null;
++        // The wallet currency decides the price step and scales the default price limits.
++        const seedWalletCurrencyId = Number(walletCurrency);
++        setWalletCurrency(Number.isSafeInteger(seedWalletCurrencyId) && seedWalletCurrencyId > 0 ? currencyCodes[seedWalletCurrencyId - 1] || '' : '');
+         const sourceLocale = document.documentElement.lang || navigator.language || locale;
+         const pendingModifyKey = 'see-market-pending-modify';
+         const appNames = new Map([[753, t('Steam Community Items')]]);
+@@ -1589,8 +1674,8 @@
+             return [row.name, row.game, row.type, row.description.market_hash_name,
+                 ...(row.description.tags || []).map(t => t.localized_tag_name),
+                 ...(row.description.descriptions || []).map(d => d.value),
+-                row.dateText, row.quantity, row.quantityText, row.priceText, (row.price / 100).toFixed(2), row.sellerText, row.typicalText,
+-                row.typical == null ? '' : (row.typical / 100).toFixed(2)].join(' ').normalize('NFKC').toLocaleLowerCase();
++                row.dateText, row.quantity, row.quantityText, row.priceText, (row.price / 100).toFixed(walletPriceStep >= 100 ? 0 : 2), row.sellerText, row.typicalText,
++                row.typical == null ? '' : (row.typical / 100).toFixed(walletPriceStep >= 100 ? 0 : 2)].join(' ').normalize('NFKC').toLocaleLowerCase();
+         }
+ 
+         function matches(state) {
+@@ -1889,6 +1974,7 @@
+             if (!wallet || !Number.isSafeInteger(Number(wallet.wallet_market_minimum)) || Number(wallet.wallet_market_minimum) < 1 || !Number.isSafeInteger(Number(wallet.wallet_currency_increment)) || Number(wallet.wallet_currency_increment) < 1) {
+                 throw new Error(t('Steam wallet rounding rules are unavailable.'));
+             }
++            setWalletCurrency(currencyCodes[Number(wallet.wallet_currency) - 1] || '');
+             return wallet;
+         }
+ 
+@@ -2113,7 +2199,9 @@
+                 if (Number(rule.fee_rate ?? 0) <= 0.0000001) {
+                     return 0;
+                 }
+-                const amount = Math.max(minimum, Math.floor(Math.trunc(base * Number(rule.fee_rate ?? 0)) / increment + 0.5) * increment);
++                // Whole-unit currencies round half-up to their step; all others truncate.
++                const roundedFee = seeRoundFeeToStep(Math.trunc(base * Number(rule.fee_rate ?? 0)), increment, walletRoundsFees);
++                const amount = Math.max(minimum, roundedFee);
+                 return Number(rule.fee_cap) > 0 ? Math.min(Number(rule.fee_cap), amount) : amount;
+             };
+             return { seller: base, price: base + fee(fees.steam_fee) + fee(fees.publisher_fee) };
+@@ -3783,27 +3871,10 @@
+ 
+     const currencyCode = unsafeWindow.GetCurrencyCode(currencyId);
+ 
+-    // Currencies affected by the December 2025 Steam Market rule changes.
+-    // These currencies use round instead of floor.
+-    // Reference: https://steamcommunity.com/groups/community_market/discussions/0/682988196226679356
+-    // Alternative approach: Check currency code instead of ID for better reliability
+-    const CURRENCY_CODES_TO_ROUND = [
+-        'JPY',  // Japanese Yen (unit: 1)
+-        'IDR',  // Indonesian Rupiah (unit: 1)
+-        'UAH',  // Ukrainian Hryvnia (unit: 1)
+-        'CLP',  // Chilean Peso (unit: 1)
+-        'COP',  // Colombian Peso (unit: 1)
+-        'TWD',  // New Taiwan Dollar (unit: 1)
+-        'KZT',  // Kazakhstani Tenge (unit: 1)
+-        'CRC',  // Costa Rican Colón (unit: 5)
+-        'UYU',  // Uruguayan Peso (unit: 1)
+-        'KRW',  // South Korean Won (unit: 10)
+-        'VND',  // Vietnamese Dong (unit: 500)
+-    ];
++    // December 2025 Steam Market rule currencies (whole-unit prices, fees rounded half-up)
++    // are listed in CURRENCY_ROUND_UNITS; the wallet currency also scales the default price limits.
++    setWalletCurrency(currencyCode);
+ 
+-    // Check if the current currency uses round for fees.
+-    const useRound = CURRENCY_CODES_TO_ROUND.includes(currencyCode);
+-
+     function SteamMarket(inventoryUrl, walletInfo) {
+         this.walletInfo = walletInfo;
+         this.inventoryUrlBase = inventoryUrl.replace('/inventory/json', '');
+@@ -4576,8 +4647,10 @@
+ 
+         price = Math.round(price);
+         const feeInfo = CalculateFeeAmount(price, publisherFee, this.walletInfo);
++        const seller = price > feeInfo.fees ? price - feeInfo.fees : walletPriceStep;
+ 
+-        return (price > feeInfo.fees) ? price - feeInfo.fees : 1;
++        // Listings must sit on the wallet's price step (e.g. whole NT$, never NT$25.22).
++        return Math.max(walletPriceStep, seeFloorPriceToStep(seller));
+     };
+ 
+     // Calculate the buyer price from the seller price
+@@ -4598,7 +4671,7 @@
+             }
+         }
+ 
+-        price = Math.round(price);
++        price = seeRoundPriceToStep(Math.round(price));
+         const feeInfo = CalculateAmountToSendForDesiredReceivedAmount(price, publisherFee, this.walletInfo);
+         return feeInfo.amount;
+     };
+@@ -4823,40 +4896,22 @@
+                 amount: receivedAmount
+             };
+         }
+-
+-        // Select the appropriate rounding function based on currency.
+-        const roundFee = useRound ? Math.round : Math.floor;
+-
+-        // December 2025 change: Both Steam fee and publisher fee now have a minimum of $0.01.
+-        // The wallet_fee_minimum from Steam represents $0.01 in the user's local currency.
+-        // Previously, publisher fee minimum was hardcoded to 1 (the smallest currency unit),
+-        // but now it should also be at least $0.01 equivalent in local currency.
+-        const minFee = walletInfo['wallet_fee_minimum'] || 1;
+ 
+-        publisherFee = publisherFee == null ? 0 : publisherFee;
+-
+-        // IMPORTANT: Apply rounding/flooring BEFORE comparing with minimum fee.
+-        // Correct order per Steam's December 2025 rule changes:
+-        // 1. Calculate percentage fee (e.g., 0.05 * receivedAmount)
+-        // 2. Add base fee (usually 0)
+-        // 3. Apply round/floor based on currency
+-        // 4. Compare with minimum fee and take maximum
+-        const nSteamFee = Math.max(
+-            parseInt(roundFee(receivedAmount * parseFloat(walletInfo['wallet_fee_percent']) + parseInt(walletInfo['wallet_fee_base']))),
+-            minFee
++        // Steam's December 2025 market rules: fees are rounded/truncated to the wallet's
++        // price step (whole NT$/¥ units for the 12 re-based currencies, single cents
++        // everywhere else) and then floored at wallet_fee_minimum.
++        const fees = seeFeeAmounts(
++            receivedAmount,
++            parseFloat(walletInfo['wallet_fee_percent']),
++            parseFloat(publisherFee == null ? 0 : publisherFee),
++            parseInt(walletInfo['wallet_fee_base']) || 0,
++            parseInt(walletInfo['wallet_fee_minimum']) || 1
+         );
+-
+-        // Publisher fee: same logic, round/floor first, then compare with minFee
+-        const nPublisherFee = publisherFee > 0 ? Math.max(
+-            parseInt(roundFee(receivedAmount * publisherFee)),
+-            minFee
+-        ) : 0;
+-        const nAmountToSend = receivedAmount + nSteamFee + nPublisherFee;
+         return {
+-            steam_fee: nSteamFee,
+-            publisher_fee: nPublisherFee,
+-            fees: nSteamFee + nPublisherFee,
+-            amount: parseInt(nAmountToSend)
++            steam_fee: fees.steam_fee,
++            publisher_fee: fees.publisher_fee,
++            fees: fees.fees,
++            amount: parseInt(fees.amount)
+         };
+     }
+ 
+@@ -5893,9 +5948,13 @@
+                     }
+ 
+                     if (orderbook != null && orderbook.lowest_sell_order != null) {
+-                        // Transaction volume must be separable into three or more parts (no matter if equal): valve+publisher+seller.
+-                        if (parseInt(orderbook.lowest_sell_order) > 3) {
+-                            prices.push(parseInt(orderbook.lowest_sell_order) - 1);
++                        // Undercut by one wallet price step (one cent for cent currencies, NT$1 for TWD…)
++                        // and keep the candidate listable: at least the market minimum plus both minimum fees.
++                        const feeMinimum = Number(market.walletInfo?.['wallet_fee_minimum']) || 1;
++                        const marketMinimum = Number(market.walletInfo?.['wallet_market_minimum']) || walletPriceStep;
++                        const undercut = seeUndercutPrice(parseInt(orderbook.lowest_sell_order), feeMinimum, marketMinimum);
++                        if (undercut != null) {
++                            prices.push(undercut);
+                         }
+                         prices.push(parseInt(orderbook.lowest_sell_order));
+                     }
+@@ -5916,7 +5975,7 @@
+                     ownerActions.append(buttons);
+ 
+                     ownerActions.append(`<div id="sell_button" style="display:flex">
+-                        <input id="quick_sell_input" style="background-color: black;color: white;border: transparent;max-width:65px;text-align:center;" type="number" value="${((orderbook.lowest_sell_order || 0) / 100).toFixed(2)}" step="0.01" />&nbsp;
++                        <input id="quick_sell_input" style="background-color: black;color: white;border: transparent;max-width:65px;text-align:center;" type="number" value="${((orderbook.lowest_sell_order || 0) / 100).toFixed(walletPriceStep >= 100 ? 0 : 2)}" step="${walletPriceStep / 100}" />&nbsp;
+                         <a class="item_market_action_button item_market_action_button_green quick_sell_custom">
+                             <span class="item_market_action_button_edge item_market_action_button_left"></span>
+                             <span class="item_market_action_button_contents">➜ ${t('Sell')}</span>
+@@ -5943,7 +6002,12 @@
+                     $('.quick_sell_custom').on(
+                         'click',
+                         () => {
+-                            let price = $('#quick_sell_input', ownerActions).val() * 100;
++                            let price = Math.round(Number($('#quick_sell_input', ownerActions).val()) * 100);
++                            if (!Number.isFinite(price) || price <= 0) {
++                                return;
++                            }
++                            // Snap the entered buyer price to the wallet's price step before removing fees.
++                            price = Math.max(walletPriceStep, seeRoundPriceToStep(price));
+                             price = market.getPriceBeforeFees(price);
+ 
+                             totalNumberOfQueuedItems++;
