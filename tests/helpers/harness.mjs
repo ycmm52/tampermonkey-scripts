@@ -371,6 +371,8 @@ export async function boot({
   htmlLang = "zh-CN",
   initialTab = "cart",
   rowsHtml = "",
+  url = "https://store.steampowered.com/cart/",
+  extraHtml = "",
 } = {}) {
   const html = `<!DOCTYPE html><html lang="${htmlLang}"><head><title>Steam Cart</title></head><body>
     <div id="header_wallet_ctn"></div>
@@ -381,10 +383,10 @@ export async function boot({
           <div class="Panel"><div class="cart-content">CART</div>${rowsHtml}</div>
         </div>
       </div>
-    </section>
+    </section>${extraHtml}
   </body></html>`;
   const dom = new JSDOM(html, {
-    url: "https://store.steampowered.com/cart/",
+    url,
     pretendToBeVisual: true,
     runScripts: "outside-only",
   });

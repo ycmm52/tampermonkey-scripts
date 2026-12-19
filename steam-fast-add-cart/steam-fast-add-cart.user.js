@@ -4,12 +4,13 @@
 // @namespace       https://blog.chrxw.com/fac-patch
 // @supportURL      https://blog.chrxw.com/scripts.html
 // @contributionURL https://afdian.com/@chr233
-// @version         5.7
+// @version         5.8
 // @description:zh-CN  超级方便的添加购物车体验, 不用跳转商店页, 附带导入导出购物车与观察清单功能. 已适配 2026-12 新版 Steam 商店. 附购物车折扣到期时间、SteamDB 链接与 Steam 史低显示.
 // @description     Add to cart without redirect to cart page, also provide import/export cart and watchlist features. Patched for the 2026-12 Steam store update. Shows discount expiry, SteamDB links and Steam all-time low for cart items.
 // @author          Chr_
 // @match           https://store.steampowered.com/*
 // @match           https://steamcommunity.com/*
+// @match           https://checkout.steampowered.com/*
 // @license         AGPL-3.0
 // @icon            https://blog.chrxw.com/favicon.ico
 // @grant           GM_addStyle
@@ -122,7 +123,20 @@
             watchSelected: (n) => `观察已选 (${n})`,
             toCartSelected: (n) => `选中 → 购物车 (${n})`,
             cartLoading: "读取购物车…",
-            moreTools: "批量工具（导入 / 导出 / 送礼 / 清空购物车）"
+            moreTools: "批量工具（导入 / 导出 / 送礼 / 清空购物车）",
+            buySelected: (n) => `只买所选 (${n})`,
+            buySelectedTitle: "只购买勾选的 1 项：其余项目先从购物车移除，购买完成（或回到购物车）后自动加回",
+            buyOnlyOne: "请只勾选 1 项后再按「只买所选」",
+            buyNoOthers: "购物车里只有这一项，直接结账即可",
+            buyConfirmTitle: "只买所选的这一项？",
+            buyConfirmText: (name, n) => `「${name}」会单独进入结账；其余 ${n} 项会先从购物车移除，购买完成后自动加回。`,
+            buyConfirmOk: "前往付款",
+            buyIsolating: "正在把其余项目移出购物车……",
+            buyIsolateFail: "移出其余项目失败",
+            buyRestored: (n) => `已把其余 ${n} 项加回购物车`,
+            buyRestoreFail: (why) => `其余项目加回失败：${why}`,
+            buyReceiptDone: (n) => `购买完成，正在把其余 ${n} 项加回购物车……`,
+            buyGoCart: "立即返回购物车"
         },
         EN: {
             langName: "English",
@@ -219,7 +233,20 @@
             watchSelected: (n) => `Watch selected (${n})`,
             toCartSelected: (n) => `Move selected → Cart (${n})`,
             cartLoading: "Loading cart…",
-            moreTools: "Batch tools (import / export / gift / clear cart)"
+            moreTools: "Batch tools (import / export / gift / clear cart)",
+            buySelected: (n) => `Buy selected (${n})`,
+            buySelectedTitle: "Buy only the 1 checked item: other items are removed from the cart first and added back after the purchase finishes",
+            buyOnlyOne: "Select exactly 1 item before pressing Buy selected",
+            buyNoOthers: "This is the only item in the cart — just check out normally",
+            buyConfirmTitle: "Buy only the selected item?",
+            buyConfirmText: (name, n) => `"${name}" will go to checkout alone; the other ${n} item(s) will be removed from the cart first and added back after the purchase.`,
+            buyConfirmOk: "Continue to payment",
+            buyIsolating: "Removing the other items from the cart…",
+            buyIsolateFail: "Failed to remove the other items",
+            buyRestored: (n) => `Added the other ${n} item(s) back to the cart`,
+            buyRestoreFail: (why) => `Failed to add the other items back: ${why}`,
+            buyReceiptDone: (n) => `Purchase complete — adding the other ${n} item(s) back to the cart…`,
+            buyGoCart: "Go to cart now"
         },
     };
 
@@ -627,6 +654,23 @@
         } catch (e) {}
     }
 
+    // 「只买所选」待恢复记录: 购买完成或回到购物车页后, 把其余项目加回购物车.
+    const BUY_PENDING_KEY = "fac_buy_pending";
+    function loadBuyPending() {
+        try {
+            const raw = GM_getValue(BUY_PENDING_KEY, "");
+            const v = raw ? JSON.parse(raw) : null;
+            return v && typeof v === "object" && v.key && Array.isArray(v.restore) ? v : null;
+        } catch (e) {
+            return null;
+        }
+    }
+    function saveBuyPending(v) {
+        try {
+            GM_setValue(BUY_PENDING_KEY, v ? JSON.stringify(v) : "");
+        } catch (e) {}
+    }
+
     if (userCountry && showUserCountry) {
         const area = document.querySelector("#header_wallet_ctn");
         if (area) {
@@ -1014,10 +1058,16 @@
         cartWatchSelBtn.textContent = typeof cartWatchSelFmt === "function" ? cartWatchSelFmt(0) : String(cartWatchSelFmt);
         cartWatchSelBtn.title = t("watchAddTitle");
         cartWatchSelBtn.disabled = true;
+        const cartBuySelBtn = mkPaneBtn("cart-buy-selected", uiCartAction);
+        const cartBuySelFmt = t("buySelected");
+        cartBuySelBtn.textContent = typeof cartBuySelFmt === "function" ? cartBuySelFmt(0) : String(cartBuySelFmt);
+        cartBuySelBtn.title = t("buyOnlyOne");
+        cartBuySelBtn.disabled = true;
         const cartWatchAllBtn = mkPaneBtn("cart-watch-all", uiCartAction);
         cartWatchAllBtn.textContent = t("watchAllFromCart");
         cartWatchAllBtn.title = t("watchAddTitle");
         cartActions.appendChild(cartWatchSelBtn);
+        cartActions.appendChild(cartBuySelBtn);
         cartActions.appendChild(cartWatchAllBtn);
 
         const cartList = document.createElement("div");
@@ -1986,8 +2036,12 @@
     };
 
     // um 网关: 查询走 GET + input_protobuf_encoded, 变更走 POST + application/octet-stream
+    // store / checkout 两个域都有自己的同源 /um/AccountCart 网关 (checkout 域只读; 加购在 store 域).
     async function umCall(method, bytes, isConst) {
-        const baseUrl = "https://store.steampowered.com/um/AccountCart/" + method + "/";
+        const umHost = /(^|\.)(store|checkout)\.steampowered\.com$/.test(location.hostname)
+            ? ""
+            : "https://store.steampowered.com";
+        const baseUrl = umHost + "/um/AccountCart/" + method + "/";
         const baseOpts = {
             credentials: "same-origin",
             headers: { Accept: "application/octet-stream" },
@@ -2677,6 +2731,170 @@
         return { added: merged.added, duplicates: parsed.duplicates, invalid: parsed.invalid };
     }
 
+    /* ==================== 单件购买 (buy one at a time) ==================== */
+    // 只买所选的 1 个购物车项目: 记下其余项目 -> 移出其余项目 -> 交给结账页.
+    // 购买完成 (所选项从购物车消失) 或回到购物车页时, restorePendingBuy() 会把其余项目加回.
+    async function isolateCartItemForBuy(key) {
+        const items = await getCartRaw();
+        if (items === null) return { ok: false, why: t("watchNeedLogin") };
+        const target = items.find((it) => dealKeyOf(it) === key);
+        if (!target) return { ok: false, why: t("watchNotInCart") };
+        const others = items.filter((it) => dealKeyOf(it) !== key);
+        if (!others.length) return { ok: false, why: t("buyNoOthers") };
+        const pending = {
+            key: key,
+            at: Date.now(),
+            country: userCountry || "",
+            restore: others.map((it) =>
+                it.bundleid
+                    ? { kind: "bundle", id: Number(it.bundleid) }
+                    : { kind: "sub", id: Number(it.packageid) }
+            ),
+        };
+        saveBuyPending(pending);
+        for (const it of others) {
+            const r = await removeCartLineItem(it.id);
+            if (!r.ok) {
+                await restorePendingBuy(pending);
+                return { ok: false, why: t("buyIsolateFail") + ": " + (r.why || "") };
+            }
+        }
+        const after = await getCartRaw();
+        if (after === null || after.length !== 1 || dealKeyOf(after[0]) !== key) {
+            await restorePendingBuy(pending);
+            return { ok: false, why: t("buyIsolateFail") };
+        }
+        return { ok: true, others: others.length };
+    }
+
+    // 把 pending.restore 里的项目加回购物车并回读校验; 全部成功才清掉 pending.
+    async function restorePendingBuy(pending) {
+        if (!pending) return { ok: true, added: 0 };
+        if (!Array.isArray(pending.restore) || !pending.restore.length) {
+            saveBuyPending(null);
+            return { ok: true, added: 0 };
+        }
+        if (pending.country && !userCountry) userCountry = pending.country;
+        const subIds = pending.restore.filter((x) => x.kind === "sub").map((x) => Number(x.id));
+        const bundleIds = pending.restore.filter((x) => x.kind === "bundle").map((x) => Number(x.id));
+        let res;
+        try {
+            res = await addItemsToAccountCart(
+                subIds.length ? subIds : null,
+                bundleIds.length ? bundleIds : null,
+                false,
+                null
+            );
+        } catch (e) {
+            return { ok: false, why: e && e.message ? e.message : String(e) };
+        }
+        const failed = new Set((res.failed || []).map(String));
+        const still = pending.restore.filter((x) => failed.has(x.kind + "/" + x.id));
+        if (still.length) {
+            saveBuyPending(Object.assign({}, pending, { restore: still }));
+            return { ok: false, why: still.map((x) => x.kind + "/" + x.id).join(", ") };
+        }
+        saveBuyPending(null);
+        return { ok: true, added: pending.restore.length };
+    }
+
+    // 结账页的收据区 (购买完成后才显示).
+    function buyReceiptVisible() {
+        const el = document.querySelector("#receipt_area, .purchase_confirmation_title");
+        if (!el) return false;
+        const cs = typeof window.getComputedStyle === "function" ? window.getComputedStyle(el) : null;
+        if (cs && (cs.display === "none" || cs.visibility === "hidden")) return false;
+        return typeof el.getClientRects === "function" ? el.getClientRects().length > 0 : true;
+    }
+
+    // 结账页: 购买完成 = 收据可见 或 所选项已从购物车消失.
+    async function checkoutBuyDone(pending) {
+        if (!pending) return false;
+        if (buyReceiptVisible()) return true;
+        const items = await getCartRaw();
+        return items !== null && !items.some((it) => dealKeyOf(it) === pending.key);
+    }
+
+    function facToast(html, ms) {
+        try {
+            let el = document.getElementById("fac_toast");
+            if (!el) {
+                el = document.createElement("div");
+                el.id = "fac_toast";
+                el.className = "fac_toast";
+                (document.body || document.documentElement).appendChild(el);
+            }
+            el.innerHTML = html;
+            el.style.display = "block";
+            clearTimeout(el._facTimer);
+            el._facTimer = setTimeout(() => {
+                el.style.display = "none";
+            }, ms || 8000);
+            return el;
+        } catch (e) {
+            return null;
+        }
+    }
+
+    function goCheckoutPage() {
+        const url = "https://checkout.steampowered.com/checkout/?accountcart=1";
+        if (typeof G_Objs.navHook === "function") {
+            G_Objs.navHook(url);
+            return;
+        }
+        window.location.href = url;
+    }
+
+    // 任何匹配页面 (store / checkout) 载入时检查待恢复记录:
+    // - 结账页: 轮询收据 / 购物车, 购买完成后转去购物车页恢复 (结账域 um 网关不允许加购).
+    // - 商店页: 所选项已从购物车消失 -> 购买完成, 立即加回其余项目.
+    // - 购物车页: 还在购物车 (取消结账/返回) -> 也加回其余项目.
+    async function checkPendingBuyOnLoad() {
+        const pending = loadBuyPending();
+        if (!pending) return;
+        if (location.hostname === "checkout.steampowered.com") {
+            const tick = async () => {
+                if (window.__facBuyRedirected) return;
+                let done = false;
+                try {
+                    done = await checkoutBuyDone(pending);
+                } catch (e) {}
+                if (!done) return;
+                window.__facBuyRedirected = true;
+                const cartUrl = "https://store.steampowered.com/cart/?fac_restore=1";
+                facToast(
+                    "✅ " +
+                        escHtml(t("buyReceiptDone")(pending.restore.length)) +
+                        ' <a href="' +
+                        cartUrl +
+                        '">' +
+                        escHtml(t("buyGoCart")) +
+                        "</a>",
+                    10000
+                );
+                setTimeout(() => {
+                    if (typeof G_Objs.navHook === "function") G_Objs.navHook(cartUrl);
+                    else window.location.href = cartUrl;
+                }, 2500);
+            };
+            setInterval(tick, 2000);
+            setTimeout(tick, 1000);
+            return;
+        }
+        const items = await getCartRaw();
+        if (items === null) return;
+        const stillInCart = items.some((it) => dealKeyOf(it) === pending.key);
+        const onCartPage = pathname.startsWith("/cart");
+        if (stillInCart && !onCartPage) return;
+        const res = await restorePendingBuy(pending);
+        if (res.ok) {
+            facToast("✅ " + escHtml(t("buyRestored")(res.added)), 8000);
+            if (onCartPage) reloadSoon();
+        } else {
+            facToast("⚠️ " + escHtml(t("buyRestoreFail")(res.why)), 10000);
+        }
+    }
+
     function reloadSoon() {
         if (typeof G_Objs.reloadHook === "function") {
             G_Objs.reloadHook();
@@ -2802,6 +3020,43 @@
         if (act === "cart-watch-selected") {
             const keys = Array.from(G_Objs.cartSel || []);
             if (keys.length) await uiMoveCartToWatchlist(keys);
+            return;
+        }
+        if (act === "cart-buy-selected") {
+            const keys = Array.from(G_Objs.cartSel || []);
+            if (keys.length !== 1) {
+                await showAlert(t("tips"), t("buyOnlyOne"), false);
+                return;
+            }
+            const key = keys[0];
+            const deal = (dealState.deals || []).find((d) => d.key === key);
+            const name = deal ? deal.name : key;
+            const n = Math.max(0, (dealState.deals || []).length - 1);
+            const confirm = await Swal.fire({
+                title: t("buyConfirmTitle"),
+                text: t("buyConfirmText")(name, n),
+                theme: "auto",
+                icon: "question",
+                showCancelButton: true,
+                confirmButtonText: t("buyConfirmOk"),
+                cancelButtonText: t("no"),
+            });
+            if (!confirm.isConfirmed) return;
+            Swal.fire({
+                title: t("operation"),
+                text: t("buyIsolating"),
+                theme: "auto",
+                showConfirmButton: false,
+                allowOutsideClick: false,
+                allowEscapeKey: false,
+            });
+            const res = await isolateCartItemForBuy(key);
+            Swal.close();
+            if (!res.ok) {
+                await showAlert(t("tips"), res.why, false);
+                return;
+            }
+            goCheckoutPage();
             return;
         }
     }
@@ -3402,6 +3657,13 @@
             selBtn.textContent = typeof fmt === "function" ? fmt(n) : String(fmt);
             selBtn.disabled = n === 0;
         }
+        const buyBtn = document.querySelector('[data-act="cart-buy-selected"]');
+        if (buyBtn) {
+            const fmt = t("buySelected");
+            buyBtn.textContent = typeof fmt === "function" ? fmt(n) : String(fmt);
+            buyBtn.disabled = n !== 1 || dealState.loading;
+            buyBtn.title = n === 1 ? t("buySelectedTitle") : t("buyOnlyOne");
+        }
         const allBtn = document.querySelector('[data-act="cart-watch-all"]');
         if (allBtn) allBtn.disabled = keys.length === 0 || dealState.loading;
     }
@@ -3792,6 +4054,11 @@
         });
     }
 
+    // 启动: 恢复上次「只买所选」后尚未加回的购物车项目 (store / checkout 都跑)
+    checkPendingBuyOnLoad().catch((e) =>
+        console.warn("[FAC] 待恢复购物车检查失败", e && e.message ? e.message : e)
+    );
+
     // 调试 / 自动化测试入口 (Tampermonkey 沙箱内, 不污染页面业务)
     try {
         window.__FAC__ = {
@@ -3817,6 +4084,12 @@
             renderWatchlist,
             dealLowText,
             syncWatchlistPrices,
+            isolateCartItemForBuy,
+            restorePendingBuy,
+            loadBuyPending,
+            checkoutBuyDone,
+            buyReceiptVisible,
+            checkPendingBuyOnLoad,
             setWatch: (items) => {
                 watchState.items = normalizeWatchlist(items);
                 saveWatchlist();
@@ -3971,4 +4244,7 @@ textarea.fac_inputbox {
 .fac_watch-mark { margin-left:2px; }
 .fac_watch-fail { margin:6px 0 0; padding-left:18px; color:#c7d5e0; }
 .fac_watch-fail li span { display:block; color:#ff9b9b; font-size:11px; }
+/* 只买所选 / 恢复提示 */
+.fac_toast { position:fixed; right:16px; bottom:16px; z-index:2147483647; max-width:380px; padding:8px 12px; background:#1b2838; color:#c7d5e0; border:1px solid #66c0f4; border-radius:4px; box-shadow:0 2px 10px rgba(0,0,0,.5); font-size:12px; line-height:1.5; }
+.fac_toast a { color:#66c0f4; text-decoration:underline; margin-left:6px; }
 `);

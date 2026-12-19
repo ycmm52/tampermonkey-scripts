@@ -1,4 +1,4 @@
-# Steam 快速添加购物车 (Chr_) — 5.7 修正版
+# Steam 快速添加购物车 (Chr_) — 5.8 修正版
 
 原始腳本：GreasyFork [#432190 Fast_Add_Cart v5.0](https://greasyfork.org/zh-CN/scripts/432190-fast-add-cart)，作者 **Chr_**（AGPL-3.0）。
 本腳本在 2026-12 Steam 新版商店改版後做了最小修補，並加入 CycleNine「Steam 购物车增强」的**折扣到期時間、SteamDB 圖示連結、Steam 史低**顯示，以及 v5.3 的 **觀察清單**。
@@ -6,6 +6,14 @@
 - 安裝檔：`steam-fast-add-cart.user.js`
 - 相對原版的 diff：`patch.diff`；原版備份：`original/Fast_Add_Cart-5.0.user.js`
 - 自動化測試：repo 根目錄 `npm test`（見下方「自動化測試」）
+
+## v5.8 新增（只買所選：一次買一件，其餘自動加回）
+
+- 購物車頁籤新增「只买所选 (n)」按鈕：只勾選 1 項時可用。按下並確認後，腳本把其餘項目從購物車移除（待恢復清單存在 `fac_buy_pending`），只留所選項目並前往結帳頁（`checkout.steampowered.com`）。
+- 新增 `@match https://checkout.steampowered.com/*`：結帳頁購買完成（收據區出現，或所選項目從購物車消失）後，自動轉回購物車頁並把其餘項目加回購物車。
+- 未購買就回到購物車頁（取消結帳）也會自動把其餘項目加回並重新整理；其他商店頁載入時若所選項目已不在購物車（已購買），同樣會自動加回。
+- 移除失敗會回滾（把已移除的加回）並提示；待恢復記錄在回讀確認加回成功後才清除。其餘項目以一般自用項目重新加回（購物車內的送禮／私人標記不保留）。
+- 測試新增 7 項（共 46 項全過）：按鈕啟用條件、隔離／回滾／恢復、UI 點擊導向結帳、購物車頁／商店頁自動恢復、結帳頁完成判定。
 
 ## v5.7 修正（觀察清單與史低也採用正確價格）
 
@@ -122,7 +130,8 @@ npm test
   - v5.5：購物車清單列順序依頁面實際列順序（DOM）排列，而非 API 順序。
   - v5.6：套裝購物車補齊價與商店整套標價不同時，清單顯示購物車實際價格，且不套用整套折扣／原價。
   - v5.7：同源個人化 GetItems（套裝补齐价、combined 折扣）；觀察清單載入／匯入同步正確價格；史低改用實際價格比較。
-- 目前 39 項測試全數通過（`node --test tests/*.test.mjs`）。
+  - v5.8：只買所選（一次買一件）：其餘項目先移出、購買完成或回到購物車後自動加回。
+- 目前 46 項測試全數通過（`node --test tests/*.test.mjs`）。
 
 ## 安裝
 
@@ -130,7 +139,7 @@ npm test
 2. 用 Chrome 開 `steam-fast-add-cart.user.js`，Tampermonkey 會跳安裝/更新頁，按「安裝」。
 3. 重新整理 `https://store.steampowered.com/cart/`。
 
-版本為 5.7、namespace 為 `https://blog.chrxw.com/fac-patch`、已移除 GreasyFork 的 updateURL，不會被上游 5.0 蓋回去。
+版本為 5.8、namespace 為 `https://blog.chrxw.com/fac-patch`、已移除 GreasyFork 的 updateURL，不會被上游 5.0 蓋回去。
 
 ## 致謝與授權
 
