@@ -1,11 +1,11 @@
 # Tampermonkey Scripts
 
-個人 Tampermonkey 油猴腳本合集。每個腳本一個資料夾，內含可直接安裝的 `.user.js`、說明、與（若是修補第三方腳本）原版備份與 diff。
+個人 Tampermonkey 油猴腳本合集（GitHub: [ycmm52/tampermonkey-scripts](https://github.com/ycmm52/tampermonkey-scripts)）。每個腳本一個資料夾，內含可直接安裝的 `.user.js`、說明、與（若是修補第三方腳本）原版備份與 diff。
 
 | 腳本 | 用途 | 安裝檔 |
 | --- | --- | --- |
 | [steam-fast-add-cart](steam-fast-add-cart/) | Chr_ 的 Fast_Add_Cart 修正版：適配 2026-12 新版 Steam 商店，批量匯入/匯出購物車，觀察清單（購物車 ↔ 清單、匯入匯出），外加折扣到期時間、SteamDB 連結圖示、Steam 史低（ITAD） | [steam-fast-add-cart.user.js](steam-fast-add-cart/steam-fast-add-cart.user.js) |
-| [steam-family-library-marker](steam-family-library-marker/) | Cliencer Goge 的 Steam 家庭库已有游戏标记 1.34 修正版：適配 2026-11/12 移除 webapi_token 與新版 React 願望單，同源 /um protobuf 閘道；全語言頁首按鈕、單一白色按鈕配色、家庭庫購買動態自適應表格（預設近 30 天 + 搜尋） | [steam-family-library-marker.user.js](steam-family-library-marker/steam-family-library-marker.user.js) |
+| [steam-family-library-marker](steam-family-library-marker/) | Cliencer Goge 的 Steam 家庭库已有游戏标记 1.35 修正版：適配 2026-11/12 移除 webapi_token 與新版 React 願望單／購物車，同源 /um protobuf 閘道；全語言頁首按鈕、單一白色按鈕配色、家庭庫購買動態自適應表格、購物車（含 bundle 展開）家庭庫高亮 | [steam-family-library-marker.user.js](steam-family-library-marker/steam-family-library-marker.user.js) |
 
 ## 測試
 
@@ -31,3 +31,18 @@ npm test
 - 修補第三方腳本時：`patch.diff`（相對 `original/` 的 unified diff）、`original/` 放未改動的原版原始碼，並在標頭與 README 保留原作者與授權。
 - 修補版使用獨立 `@namespace`，並移除 upstream 的 `@updateURL` / `@downloadURL`，避免原作者的舊版把修正版蓋回去。
 - Tag/版本：`@version` 用語意版本；說明改動寫在該腳本 README。
+
+## 原腳本與致謝 / Credits
+
+本 repo 是對以下原作者作品的修補／擴充；每個腳本資料夾內保留 `original/` 原版與 `patch.diff`，授權沿用原腳本：
+
+- **Chr_** — [Steam快速添加购物车 / Fast_Add_Cart (GreasyFork #432190)](https://greasyfork.org/zh-CN/scripts/432190-fast-add-cart)
+  - [GreasyFork 個人頁](https://greasyfork.org/zh-CN/users/719636-chr233) · [GitHub chr233/GM_Scripts](https://github.com/chr233/GM_Scripts) · [blog.chrxw.com](https://blog.chrxw.com/scripts.html) · [Afdian](https://afdian.com/@chr233)
+  - 授權 AGPL-3.0。`steam-fast-add-cart/` 的原版來源。
+- **Cliencer Goge (Cliencer)** — [Steam 家庭库已有游戏标记 (GreasyFork #491817)](https://greasyfork.org/zh-CN/scripts/491817)
+  - [GreasyFork 個人頁](https://greasyfork.org/zh-CN/users/1218751-cliencer) · [其樂原帖](https://keylol.com/t943303-1-1)
+  - 授權 GPLv3。`steam-family-library-marker/` 的原版來源。
+- **oXnMe** — [Steam 购物车增强 (GreasyFork #599082)](https://greasyfork.org/zh-CN/scripts/599082)
+  - [GreasyFork 個人頁](https://greasyfork.org/zh-CN/users/1609253-%E5%B0%8F%E7%8C%AB%E5%81%B7%E8%8F%8A) · [GitHub oXnMe](https://github.com/oXnMe)
+  - 授權 MIT。`steam-fast-add-cart/` 的折扣到期／SteamDB 圖示／IsThereAnyDeal 史低呈現與暫存架 UI 概念、SteamDB 圖示 SVG 來源（使用者常稱 CycleNine 版）。
+- 本 repo：[github.com/ycmm52/tampermonkey-scripts](https://github.com/ycmm52/tampermonkey-scripts) — 修補整合與測試（AGPL-3.0 / GPLv3 / MIT，依各腳本原授權）。

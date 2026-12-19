@@ -116,7 +116,7 @@ npm test
 
 ## 致謝與授權
 
-- 原版 Fast_Add_Cart：Chr_（AGPL-3.0）
-- 「折扣到期 / SteamDB / 史低」的呈現方式與 IsThereAnyDeal 查詢流程參考 **Steam 购物车增强**（GreasyFork #599082，作者 oXnMe / 使用者所稱 CycleNine 版，MIT）；SteamDB 圖示 SVG 取自該腳本。
+- 原版 Fast_Add_Cart：**Chr_**（AGPL-3.0）— [GreasyFork #432190](https://greasyfork.org/zh-CN/scripts/432190-fast-add-cart)（[GreasyFork 個人頁](https://greasyfork.org/zh-CN/users/719636-chr233)、[GitHub chr233/GM_Scripts](https://github.com/chr233/GM_Scripts)、[blog.chrxw.com](https://blog.chrxw.com/scripts.html)）。
+- 「折扣到期 / SteamDB / 史低」的呈現方式與 IsThereAnyDeal 查詢流程參考 **oXnMe** 的 [Steam 购物车增强 (GreasyFork #599082)](https://greasyfork.org/zh-CN/scripts/599082)（[GreasyFork 個人頁](https://greasyfork.org/zh-CN/users/1609253-%E5%B0%8F%E7%8C%AB%E5%81%B7%E8%8F%8A)、[GitHub oXnMe](https://github.com/oXnMe)，MIT；使用者所稱 CycleNine 版）；SteamDB 圖示 SVG 取自該腳本。
 - v5.3 觀察清單的 UI 概念（暫存架／頁籤／匯入匯出）參考同一個 oXnMe 腳本；搬移流程改為走 AccountCart API 並回讀驗證，不沿用其 DOM 點擊與折扣天數門檻。
-- 本修補版依 AGPL-3.0 釋出。
+- 本修補版依 AGPL-3.0 釋出；repo：[github.com/ycmm52/tampermonkey-scripts](https://github.com/ycmm52/tampermonkey-scripts)。

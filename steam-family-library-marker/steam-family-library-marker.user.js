@@ -1,9 +1,10 @@
 // ==UserScript==
 // @name         Steam 家庭库已有游戏标记
 // @namespace    http://tampermonkey.net/
-// @version      1.34
+// @version      1.35
 // @description  能够自动扫描你的家庭库库存，并在Steam游戏页面标记，包括主页、搜索页、详情页、愿望单、分类页，同时支持在其乐社区显示。
 // @description  2026-12 修正版：改用商店同源 /um protobuf 网关（无需 webapi_token），并适配新版 React 愿望单。
+// @description  1.35：購物車頁標記家庭庫已有遊戲；bundle 會解析內含實際遊戲逐一比對。
 // @author       Cliencer Goge
 // @match        https://store.steampowered.com/*
 // @match        https://keylol.com/*
@@ -113,7 +114,11 @@ function facEnsureStyle() {
       '#fac_family_dynamic_root tr:hover{background:rgba(255,255,255,.07);}',
       '#fac_family_dynamic_root tr.fac_g_new:hover{background:rgba(0,168,96,.42);}',
       '#fac_family_dynamic_root a{color:#66c0f4;text-decoration:none;}',
-      '#fac_family_dynamic_root a:hover{text-decoration:underline;}'
+      '#fac_family_dynamic_root a:hover{text-decoration:underline;}',
+      '.fac_family_cart_hit{background:rgba(6,207,190,.10) !important;box-shadow:inset 3px 0 0 #06cfbe;border-radius:4px;}',
+      '.fac_family_cart_flag{display:inline-flex;align-items:center;margin-left:8px;padding:1px 6px;border-radius:3px;background:#06cfbe;color:#0b1a1f;font-size:11px;font-weight:700;line-height:16px;vertical-align:middle;white-space:nowrap;}',
+      '.fac_family_cart_app_hit{color:#06cfbe !important;font-weight:600;}',
+      '.fac_family_cart_app_hit::after{content:" \2713";font-weight:700;}'
     ].join('\n');
     (document.head || document.documentElement).appendChild(st);
 }
@@ -657,6 +662,10 @@ if(window.location.host == "store.steampowered.com" && AUTH.loggedIn){
         }
     }
 
+    if(url.startsWith('store.steampowered.com/cart/')&&AUTH.loggedIn){
+        startFamilyCartWatcher();
+    }
+
     if(url.startsWith('store.steampowered.com/category/')&&AUTH.loggedIn){
         let lists = document.body.querySelectorAll("div.ImpressionTrackedElement")
             lists.forEach(function(bar){
@@ -923,6 +932,217 @@ if(window.location.host == "store.steampowered.com" && AUTH.loggedIn){
                 }
             }
         }
+    }
+    function facNormTxt(s){ return String(s == null ? '' : s).replace(/\s+/g, ' ').trim(); }
+    function facCartIsRemoveLeaf(el){
+        if(!el || el.closest('.fac_family_cart_flag')) return false;
+        var t = facNormTxt(el.textContent);
+        if(!t || t.length > 24) return false;
+        if(!/^(移除|删除|删掉|去掉|移出购物车|移出|remove|remove from cart|delete|削除|削除する|삭제|entfernen|supprimer|eliminar|rimuovi|удалить|verwijderen|fjern|ta bort|usuń|usun|odstranit|törlés|slett|αφαίρεση)$/i.test(t)) return false;
+        for(var i=0;i<el.children.length;i++){ if(facNormTxt(el.children[i].textContent)) return false; }
+        return true;
+    }
+    function facFindCartRows(){
+        var rows = [];
+        var prim = document.querySelectorAll('div.T7ZPZdCVy-E-');
+        for(var i=0;i<prim.length;i++){
+            var el = prim[i];
+            if(!el.getClientRects || el.getClientRects().length === 0) continue;
+            if(!el.querySelector('a[href*="/app/"],a[href*="/bundle/"],a[href*="/sub/"]')) continue;
+            rows.push(el);
+        }
+        if(rows.length) return rows;
+        var all = document.querySelectorAll('div,button,a,span');
+        for(var j=0;j<all.length;j++){
+            var leaf = all[j];
+            if(!facCartIsRemoveLeaf(leaf) || !leaf.getClientRects || leaf.getClientRects().length === 0) continue;
+            var cur = leaf;
+            for(var d=0; d<12 && cur.parentElement; d++){
+                cur = cur.parentElement;
+                var links = cur.querySelectorAll('a[href*="/app/"],a[href*="/bundle/"],a[href*="/sub/"]');
+                if(!links.length) continue;
+                var removes = 0, els = cur.querySelectorAll('div,button,a,span');
+                for(var k=0;k<els.length;k++){ if(facCartIsRemoveLeaf(els[k]) && els[k].getClientRects().length) removes++; }
+                if(removes === 1){ if(rows.indexOf(cur) < 0) rows.push(cur); break; }
+                if(removes > 1) break;
+            }
+        }
+        return rows;
+    }
+    function facCartItemsFromSsr(){
+        try {
+            var rc = window.SSR && window.SSR.renderContext;
+            var q = rc && rc.queryData;
+            if(typeof q === 'string') q = JSON.parse(q);
+            if(!q || !q.queries) return [];
+            for(var qi=0; qi<q.queries.length; qi++){
+                var d = q.queries[qi] && q.queries[qi].state && q.queries[qi].state.data;
+                if(!d || !Array.isArray(d.cart_items)) continue;
+                return d.cart_items.map(function(ci){
+                    var si = ci.store_item || {};
+                    var inc = si.included_items || {};
+                    var apps = {}, names = {};
+                    function add(a, nm){
+                        var n = Number(a); if(!n) return;
+                        apps[n] = true;
+                        if(nm) names[n] = nm;
+                    }
+                    (si.included_appids || []).forEach(function(a){ add(a); });
+                    (inc.included_apps || []).forEach(function(a){ add(a.appid || a.id, a.name); });
+                    (inc.included_packages || []).forEach(function(p){
+                        (p.included_appids || []).forEach(function(a){ add(a); });
+                        ((p.included_items || {}).included_apps || []).forEach(function(a){ add(a.appid || a.id, a.name); });
+                    });
+                    if(si.appid) add(si.appid, si.name);
+                    if(si.item_type === 0 && si.id) add(si.id, si.name);
+                    var iid = ci.item_id || {};
+                    var kind = '', itemId = 0;
+                    if(iid.bundleid){ kind = 'bundle'; itemId = Number(iid.bundleid); }
+                    else if(iid.packageid){ kind = 'sub'; itemId = Number(iid.packageid); }
+                    else if(iid.appid){ kind = 'app'; itemId = Number(iid.appid); }
+                    else if(ci.bundleid){ kind = 'bundle'; itemId = Number(ci.bundleid); }
+                    else if(ci.packageid){ kind = 'sub'; itemId = Number(ci.packageid); }
+                    return {
+                        id: String(ci.line_item_id || ''),
+                        kind: kind,
+                        itemId: itemId,
+                        name: si.name || '',
+                        apps: Object.keys(apps).map(Number),
+                        names: names
+                    };
+                }).filter(function(it){ return it.apps.length || it.name; });
+            }
+        } catch(e){ console.error('[FAC-family] read cart SSR failed', e); }
+        return [];
+    }
+    function facCartTitleText(el){
+        var out = '', nodes = el.childNodes;
+        for(var i=0;i<nodes.length;i++){
+            var n = nodes[i];
+            if(n.nodeType === 3) out += n.nodeValue;
+            else if(n.nodeType === 1){
+                if(n.classList && (n.classList.contains('fac_family_cart_flag') || n.classList.contains('fac_marks'))) continue;
+                out += n.textContent;
+            }
+        }
+        return facNormTxt(out);
+    }
+    function facCartTitleHost(rowEl, name){
+        var target = facNormTxt(name);
+        if(!target) return null;
+        var cands = rowEl.querySelectorAll('div,span,a,h1,h2,h3,h4,p');
+        var hit = null;
+        for(var i=0;i<cands.length;i++){
+            var el = cands[i];
+            if(el.closest('.fac_family_cart_flag')) continue;
+            if(facCartTitleText(el) === target){ if(!hit || hit.contains(el)) hit = el; }
+        }
+        return hit;
+    }
+    function facCartRowHrefIds(rowEl){
+        var out = { apps: [], bundles: [], subs: [] };
+        var as = rowEl.querySelectorAll('a[href]');
+        for(var i=0;i<as.length;i++){
+            var h = as[i].getAttribute('href') || '';
+            var m = h.match(/\/app\/(\d+)/); if(m) out.apps.push(Number(m[1]));
+            m = h.match(/\/bundle\/(\d+)/); if(m) out.bundles.push(Number(m[1]));
+            m = h.match(/\/sub\/(\d+)/); if(m) out.subs.push(Number(m[1]));
+        }
+        return out;
+    }
+    function facCartMatchItem(rowEl, items, used){
+        var hrefs = facCartRowHrefIds(rowEl), i, it, j;
+        for(i=0;i<items.length;i++){
+            it = items[i]; if(used[it.id]) continue;
+            if(it.kind === 'bundle' && hrefs.bundles.indexOf(it.itemId) >= 0) return it;
+            if(it.kind === 'sub' && hrefs.subs.indexOf(it.itemId) >= 0) return it;
+        }
+        for(i=0;i<items.length;i++){
+            it = items[i]; if(used[it.id]) continue;
+            for(j=0;j<hrefs.apps.length;j++){ if(it.apps.indexOf(hrefs.apps[j]) >= 0) return it; }
+        }
+        var rn = facNormTxt(rowEl.textContent).toLowerCase();
+        for(i=0;i<items.length;i++){
+            it = items[i]; if(used[it.id]) continue;
+            if(it.name && rn.indexOf(facNormTxt(it.name).toLowerCase()) >= 0) return it;
+        }
+        return null;
+    }
+    function facCleanupCartRow(rowEl){
+        rowEl.classList.remove('fac_family_cart_hit');
+        var flags = rowEl.querySelectorAll('.fac_family_cart_flag');
+        for(var i=0;i<flags.length;i++) flags[i].remove();
+        var hits = rowEl.querySelectorAll('.fac_family_cart_app_hit');
+        for(var j=0;j<hits.length;j++) hits[j].classList.remove('fac_family_cart_app_hit');
+        delete rowEl.dataset.facFamilyCartKey;
+    }
+    function facApplyCartMarks(){
+        var rows = facFindCartRows();
+        if(!rows.length) return;
+        var items = facCartItemsFromSsr();
+        if(!items.length) return;
+        var used = {};
+        for(var r=0;r<rows.length;r++){
+            var rowEl = rows[r];
+            var item = facCartMatchItem(rowEl, items, used);
+            if(!item){ if(rowEl.dataset.facFamilyCartKey) facCleanupCartRow(rowEl); continue; }
+            used[item.id] = true;
+            var key = item.id + '|' + item.name + '|' + saves.familyGameList.GameList.length;
+            if(rowEl.dataset.facFamilyCartKey && rowEl.dataset.facFamilyCartKey !== key) facCleanupCartRow(rowEl);
+            rowEl.dataset.facFamilyCartKey = key;
+            var fl = saves.familyGameList;
+            var owned = [], missing = [];
+            for(var a=0;a<item.apps.length;a++){
+                var appid = item.apps[a];
+                if(fl.GameList.indexOf(appid) >= 0 && fl.GameInfo[appid]) owned.push(appid);
+                else missing.push(appid);
+            }
+            if(!owned.length){ facCleanupCartRow(rowEl); continue; }
+            rowEl.classList.add('fac_family_cart_hit');
+            var host = facCartTitleHost(rowEl, item.name);
+            if(!host) continue;
+            var flag = rowEl.querySelector('.fac_family_cart_flag');
+            if(!flag){
+                flag = document.createElement('span');
+                flag.className = 'fac_family_cart_flag';
+                var marks = host.querySelector(':scope > .fac_marks');
+                if(marks) host.insertBefore(flag, marks); else host.appendChild(flag);
+            }
+            flag.textContent = item.apps.length <= 1 ? '在家庭库中' : ('家庭库已有 ' + owned.length + '/' + item.apps.length);
+            var lines = [];
+            owned.forEach(function(ap){
+                var g = fl.GameInfo[ap];
+                var owners = (g && g.owners) || [];
+                lines.push('已拥有：' + ((g && g.name) || item.names[ap] || ('App ' + ap)) + (owners.length ? '（' + owners.length + ' 位成员）' : ''));
+            });
+            missing.forEach(function(ap){
+                lines.push('未拥有：' + (item.names[ap] || ('App ' + ap)));
+            });
+            flag.title = lines.join('\n');
+            var anchors = rowEl.querySelectorAll('a[href*="/app/"]');
+            for(var x=0;x<anchors.length;x++){
+                var mm = (anchors[x].getAttribute('href') || '').match(/\/app\/(\d+)/);
+                var aid = mm ? Number(mm[1]) : 0;
+                if(aid && owned.indexOf(aid) >= 0) anchors[x].classList.add('fac_family_cart_app_hit');
+                else anchors[x].classList.remove('fac_family_cart_app_hit');
+            }
+        }
+    }
+    function startFamilyCartWatcher(){
+        if(window.__facFamilyCartWatcherStarted) return;
+        window.__facFamilyCartWatcherStarted = true;
+        var pending = false;
+        function run(){ try { facApplyCartMarks(); } catch(e){ console.error('[FAC-family] cart mark failed', e); } }
+        run();
+        try {
+            var mo = new MutationObserver(function(){
+                if(pending) return;
+                pending = true;
+                setTimeout(function(){ pending = false; run(); }, 120);
+            });
+            mo.observe(document.body || document.documentElement, { childList: true, subtree: true, characterData: true });
+        } catch(e){}
+        setInterval(run, 1500);
     }
     function startNewWishlistWatcher(){
         if(window.__facFamilyWishlistWatcherStarted) return;

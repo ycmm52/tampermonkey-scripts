@@ -1,10 +1,17 @@
-# Steam 家庭库已有游戏标记 (Cliencer Goge) — 1.34 修正版
+# Steam 家庭库已有游戏标记 (Cliencer Goge) — 1.35 修正版
 
 原始腳本：GreasyFork [#491817 Steam 家庭库已有游戏标记](https://greasyfork.org/zh-CN/scripts/491817-steam-%E5%AE%B6%E5%BA%AD%E5%BA%93%E5%B7%B2%E6%9C%89%E6%B8%B8%E6%88%8F%E6%A0%87%E8%AE%B0) v1.32（最後更新 2025-10-28），作者 **Cliencer Goge**，GPLv3。
-2026-11/12 Steam 商店更新（移除 `webapi_token`、逐步換成 React 頁面）後失效；本版重接資料層與被移除的頁面 API，原功能與 UI 保留，並在 1.34 修掉語言限定與表格 UI 問題。
+2026-11/12 Steam 商店更新（移除 `webapi_token`、逐步換成 React 頁面）後失效；本版重接資料層與被移除的頁面 API，原功能與 UI 保留，並在 1.34 修掉語言限定與表格 UI 問題、1.35 加入購物車頁家庭庫高亮（含 bundle 展開比對）。
 
 - 安裝檔：`steam-family-library-marker.user.js`
 - 相對原版的 diff：`patch.diff`；原版備份：`original/Steam-Family-Library-Marker-1.32.user.js`
+
+## 1.35 更新（購物車頁：家庭庫標記）
+
+- 新版 React `/cart/`：解析 `window.SSR.renderContext.queryData` 的 `cart_items[].store_item`（`included_appids`、`included_items.included_apps`、`included_packages`），把每個購物車項目展開成**實際 appid 清單**，bundle／package 都會拆開逐一與家庭庫比對（不是只比 bundle ID）。
+- 只要內含任一遊戲已在家庭庫，該列底色淡綠＋左側 3px `#06cfbe` 高亮；標題旁徽章：單一遊戲「在家庭库中」、組合包「家庭库已有 X/Y」；滑鼠停留顯示已擁有（含成員數）／未擁有清單；列內「包含 N 个项目」的已擁有遊戲連結加綠色 ✓。
+- React 重繪、移除項目或列重用時自動清理／重貼（MutationObserver + 1.5 秒；列上 `dataset` key 變更就重建）；若固定的列 class 不在，退回由「移除」按鈕往上找（涵蓋多語言字樣）。
+- 實測帳號購物車 3 個 bundle：Mina the Hollower + Titan Souls → `家庭库已有 2/2`（Titan Souls、挖掘者米娜都擁有）；Denshattack! + Haste → `1/2`（救命！怎么又塌了! 已擁有、电车炫客未擁有）；Vampire Survivors x In Stars and Time → `1/2`（Vampire Survivors 已擁有、In Stars And Time 未擁有）。三列皆高亮，tooltip 與 ✓ 正確，無 JS 錯。
 
 ## 1.34 更新
 
@@ -47,7 +54,9 @@
 
 - **1.34**：英文首頁 `?l=english`、日文首頁 `?l=japanese`、英文／簡中新版願望單都出現「我的家庭库 15430」按鈕（英文選單 aria 為 `Store menu`、日文 `ストアメニュー`）；按鈕 anchor／svg／count 的 Computed color 皆 `rgb(255,255,255)`，hover 後不變。購買動態對話框在 946px 視窗實測 906px 寬、表格 868×638、無水平滾動；預設 148 列（86 綠色）、「全部」15,430 列、搜尋正常。
 
-**未驗證 / 限制**：此帳號目前的首頁、搜尋、詳情頁仍是舊商店版，所以新版 React 的首頁/搜尋/詳情頁標記選擇器（若之後全面改版）還沒對應；本次只適配了已是新版的願望單（以及不會崩潰的購物車/其他頁）。舊版願望單（`#wishlist_ctn`）因帳號已切新版而沒實測，但邏輯保留。
+**未驗證 / 限制**：此帳號目前的首頁、搜尋、詳情頁仍是舊商店版，所以新版 React 的首頁/搜尋/詳情頁標記選擇器（若之後全面改版）還沒對應；新版願望單與新版購物車已支援。舊版願望單（`#wishlist_ctn`）因帳號已切新版而沒實測，但邏輯保留。
+
+- **1.35**：購物車 3 個 bundle 的展開比對與三列高亮（2/2、1/2、1/2）皆實測通過（見上方 1.35 更新）；中文／英文的移除字樣 fallback 已具備。
 
 ## 安裝
 
@@ -55,7 +64,8 @@
 2. 開 `https://store.steampowered.com/?cc=tw` 右上應出現「我的家庭库 <數字>」。
 3. 願望單（新版）與首頁/搜尋/詳情頁（舊版）都應顯示標記。
 
-## 授權與致謝
+## 原腳本與致謝
 
-- 原作：Cliencer Goge（GPLv3）；內嵌 Chart.js 4.4.2（MIT）。
-- 1.33 修補：Hermes Agent。
+- 原作：**Cliencer Goge (Cliencer)** — [Steam 家庭库已有游戏标记 (GreasyFork #491817)](https://greasyfork.org/zh-CN/scripts/491817)（[GreasyFork 個人頁](https://greasyfork.org/zh-CN/users/1218751-cliencer)、[其樂原帖](https://keylol.com/t943303-1-1)），GPLv3。
+- 內嵌 Chart.js 4.4.2（MIT）。
+- 1.33–1.35 修補：Hermes Agent；repo：[github.com/ycmm52/tampermonkey-scripts](https://github.com/ycmm52/tampermonkey-scripts)。
