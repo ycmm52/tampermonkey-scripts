@@ -4,9 +4,9 @@
 // @namespace       https://blog.chrxw.com/fac-patch
 // @supportURL      https://blog.chrxw.com/scripts.html
 // @contributionURL https://afdian.com/@chr233
-// @version         5.1
-// @description:zh-CN  超级方便的添加购物车体验, 不用跳转商店页, 附带导入导出购物车功能. 已适配 2026-12 新版 Steam 商店.
-// @description     Add to cart without redirect to cart page, also provide import/export cart feature. Patched for the 2026-12 Steam store update.
+// @version         5.2
+// @description:zh-CN  超级方便的添加购物车体验, 不用跳转商店页, 附带导入导出购物车功能. 已适配 2026-12 新版 Steam 商店. 附购物车折扣到期时间、SteamDB 链接与 Steam 史低显示.
+// @description     Add to cart without redirect to cart page, also provide import/export cart feature. Patched for the 2026-12 Steam store update. Shows discount expiry, SteamDB links and Steam all-time low for cart items.
 // @author          Chr_
 // @match           https://store.steampowered.com/*
 // @match           https://steamcommunity.com/*
@@ -18,6 +18,9 @@
 // @grant           GM_getValue
 // @grant           GM_registerMenuCommand
 // @grant           unsafeWindow
+// @grant           GM_xmlhttpRequest
+// @connect         isthereanydeal.com
+// @connect         api.isthereanydeal.com
 // @require         https://cdn.jsdelivr.net/npm/sweetalert2@11/dist/sweetalert2.all.min.js
 // ==/UserScript==
 
@@ -647,6 +650,12 @@
         fastAddCartPanel.appendChild(genBr());
         fastAddCartPanel.appendChild(btnArea2);
 
+        const dealsBox = document.createElement("div");
+        dealsBox.className = "fac_deals";
+        fastAddCartPanel.appendChild(genBr());
+        fastAddCartPanel.appendChild(dealsBox);
+        G_Objs.dealsBox = dealsBox;
+
         window.addEventListener("beforeunload", () => {
             GM_setValue("fac_cart", inputBox.value);
             GM_setValue("fac_discount", chkDiscount.checked);
@@ -682,12 +691,37 @@
             if (!point) return false;
             if (fastAddCartPanel.parentElement === point.host) return true;
             point.host.insertBefore(fastAddCartPanel, point.before);
+            // 剛掛上頁面時補畫內容 (首次同步呼叫時尾部 const 尚未初始化, 延到下一輪事件迴圈)
+            setTimeout(() => {
+                try {
+                    renderDeals();
+                    applyRowMarks();
+                } catch (e) {}
+            }, 0);
             return true;
         };
         mountPanel();
         const timer = setInterval(() => {
             if (!fastAddCartPanel.isConnected) mountPanel();
         }, 1500);
+
+        // 购物车优惠: 折扣到期 / SteamDB / 史低 (延迟到脚本其余初始化完成后再跑)
+        setTimeout(() => refreshDeals(false), 0);
+        setInterval(() => {
+            if (!fastAddCartPanel.isConnected || !dealState.deals.length) return;
+            applyRowMarks();
+            const dbox = document.querySelector(".fac_deals");
+            if (dbox && !dbox.firstChild) renderDeals();
+            for (const b of document.querySelectorAll(".fac_deals .fac_badge[data-end-ts]")) {
+                const endTs = Number(b.dataset.endTs) || 0;
+                if (!endTs) continue;
+                const label = "⏳ " + remainLabel(endTs);
+                if (b.textContent !== label) {
+                    b.textContent = label;
+                    b.className = "fac_badge fac_badge--" + dealSeverity(endTs);
+                }
+            }
+        }, 5000);
     }
 
     // getStoreItem([730], null, null).then((data) => console.log(data)).catch(err => console.error(err))
@@ -1286,6 +1320,7 @@
                     steam_realm: "1",
                 },
                 data_request: {
+                    include_basic_info: true,
                     include_all_purchase_options: true,
                 },
             };
@@ -1716,6 +1751,705 @@
         }
     }
 
+    /* ==================== 购物车优惠信息: 折扣到期 / SteamDB / 史低 (IsThereAnyDeal) ==================== */
+    const ITAD_CFG = {
+        home: "https://isthereanydeal.com/",
+        lookup: "https://api.isthereanydeal.com/lookup/id/shop/61/v1",
+        info: "https://isthereanydeal.com/api/game/info/",
+        shop: 61,
+        sessMs: 30 * 60 * 1000,
+        lowMs: 6 * 60 * 60 * 1000,
+        missMs: 30 * 60 * 1000,
+        gapMs: 250,
+    };
+
+    const dealState = { deals: [], loading: false, error: "" };
+
+    const DB_SVG = '<svg viewBox="0 0 83 84" aria-hidden="true">'
+        + '<path fill="currentColor" fill-rule="evenodd" d="'
+        + 'M41.0645 0C63.7437 0 82.1289 8.45818 82.1289 18.8906C82.1286 23.2692 78.8889 27.2985 73.4531 30.502C'
+        + '78.8892 33.705 82.1287 37.7346 82.1289 42.1133C82.1289 46.4413 78.9631 50.427 73.6406 53.6123C78.963'
+        + ' 56.7973 82.1288 60.7825 82.1289 65.1104C82.1284 75.5426 63.7434 83.999 41.0645 83.999C18.3855 83.99'
+        + '9 0.000555205 75.5426 0 65.1104C0.000124576 60.7827 3.1654 56.7972 8.4873 53.6123C3.16524 50.4271 1.'
+        + '02266e-05 46.4411 0 42.1133C0.000201977 37.7347 3.23999 33.706 8.67578 30.5029C3.23974 27.2995 0.000'
+        + '259609 23.2694 0 18.8906C0 8.45819 18.3852 8.53624e-06 41.0645 0ZM68.167 56.3027C60.9354 59.2275 51.'
+        + '4506 61.0029 41.0645 61.0029C30.6784 61.0029 21.1935 59.2275 13.9619 56.3027V63.4668L13.9707 63.7422'
+        + 'C14.3417 69.5114 26.3302 74.1435 41.0645 74.1436C55.7988 74.1435 67.7873 69.5114 68.1582 63.7422L68.'
+        + '167 63.4668V56.3027ZM68.167 33.0801C60.9354 36.0048 51.4505 37.7803 41.0645 37.7803C30.6784 37.7803 '
+        + '21.1935 36.0048 13.9619 33.0801V40.4717C13.9624 46.3681 26.0966 51.1483 41.0645 51.1484C55.7981 51.1'
+        + '484 67.7861 46.5169 68.1582 40.748L68.167 40.4717V33.0801ZM41.0645 8.21387C26.0962 8.21389 13.9619 1'
+        + '2.6263 13.9619 18.0693C13.9628 23.5121 26.0967 27.9248 41.0645 27.9248C56.0322 27.9248 68.1661 23.51'
+        + '21 68.167 18.0693C68.167 12.6263 56.0328 8.21387 41.0645 8.21387Z'
+        + '"/>'
+        + '</svg>';
+
+    function dbUrlFor(kind, id) {
+        const enc = encodeURIComponent(String(id));
+        if (kind === "bundle") return "https://steamdb.info/bundle/" + enc + "/";
+        if (kind === "sub") return "https://steamdb.info/sub/" + enc + "/";
+        return "https://steamdb.info/app/" + enc + "/";
+    }
+
+    function remainLabel(endTs) {
+        const ms = Number(endTs) * 1000 - Date.now();
+        if (ms <= 0) return "折扣已结束";
+        const mins = Math.floor(ms / 60000);
+        const d = Math.floor(mins / 1440);
+        const h = Math.floor((mins % 1440) / 60);
+        const m = mins % 60;
+        if (d > 0) return "剩 " + d + " 天 " + h + " 小时";
+        if (h > 0) return "剩 " + h + " 小时 " + m + " 分";
+        return "剩 " + Math.max(1, m) + " 分钟";
+    }
+
+    function dealSeverity(endTs) {
+        const hours = (Number(endTs) * 1000 - Date.now()) / 3600000;
+        if (hours <= 0) return "expired";
+        if (hours <= 24) return "urgent";
+        if (hours <= 72) return "soon";
+        if (hours <= 168) return "week";
+        return "normal";
+    }
+
+    function absTime(ts) {
+        const d = new Date(Number(ts) * 1000);
+        const p = (n) => String(n).padStart(2, "0");
+        return d.getFullYear() + "-" + p(d.getMonth() + 1) + "-" + p(d.getDate()) + " " + p(d.getHours()) + ":" + p(d.getMinutes());
+    }
+
+    function normTxt(s) {
+        return String(s == null ? "" : s).replace(/\s+/g, " ").trim();
+    }
+
+    function sameTxt(a, b) {
+        const x = normTxt(a).replace(/\s+/g, "").toLowerCase();
+        const y = normTxt(b).replace(/\s+/g, "").toLowerCase();
+        return !!x && x === y;
+    }
+
+    // 未登录匿名购物车拿不到 um/GetCart, 退回解析购物车页 SSR 的 line_items
+    function lineItemsOfSsr(ssr) {
+        const out = [];
+        try {
+            let q = ssr && ssr.renderContext && ssr.renderContext.queryData;
+            if (typeof q === "string") q = JSON.parse(q);
+            for (const it of (q && q.queries) || []) {
+                const d = it && it.state && it.state.data;
+                if (d && Array.isArray(d.line_items)) out.push(...d.line_items);
+            }
+        } catch (e) {}
+        return out;
+    }
+
+    async function getCartItemsForDeals() {
+        const raw = await getCartRaw();
+        if (raw !== null) return raw;
+        try {
+            const r = await fetch("/cart/?l=schinese&_=" + Date.now(), { credentials: "include" });
+            if (!r.ok) return null;
+            const ssr = ssrFromHtml(await r.text());
+            return lineItemsOfSsr(ssr)
+                .map((li) => ({
+                    id: String(li.line_item_id || ""),
+                    packageid: Number(li.packageid) || null,
+                    bundleid: Number(li.bundleid) || null,
+                    amount:
+                        li.price_when_added && li.price_when_added.amount_in_cents != null
+                            ? Number(li.price_when_added.amount_in_cents)
+                            : null,
+                    priceFormatted: "",
+                    isGift: !!(li.flags && li.flags.is_gift),
+                    isPrivate: !!(li.flags && li.flags.is_private),
+                    giftee: "",
+                }))
+                .filter((x) => x.packageid || x.bundleid);
+        } catch (e) {
+            return null;
+        }
+    }
+
+    function dealKeyOf(it) {
+        return it.bundleid ? "bundle/" + it.bundleid : "sub/" + it.packageid;
+    }
+
+    function pickDealOption(si, it) {
+        const list = (si && Array.isArray(si.purchase_options) ? si.purchase_options : []).filter(
+            (o) => o && (it.bundleid ? o.bundleid === it.bundleid : o.packageid === it.packageid)
+        );
+        const best = si && si.best_purchase_option;
+        if (best && (it.bundleid ? best.bundleid === it.bundleid : best.packageid === it.packageid)) {
+            return best;
+        }
+        if (list.length) {
+            return (
+                list.find((o) => Array.isArray(o.active_discounts) && o.active_discounts.length) ||
+                list[0]
+            );
+        }
+        return best || (si && si.purchase_options && si.purchase_options[0]) || null;
+    }
+
+    async function buildDeals(items) {
+        const subs = [...new Set(items.filter((i) => i.packageid).map((i) => i.packageid))];
+        const bundles = [...new Set(items.filter((i) => i.bundleid).map((i) => i.bundleid))];
+        let storeItems = [];
+        try {
+            storeItems = (await getStoreItem(null, subs, bundles)) || [];
+        } catch (e) {
+            console.warn("[FAC] 读取优惠信息失败", e);
+        }
+        const byKey = new Map();
+        for (const si of storeItems) {
+            if (!si) continue;
+            if (si.item_type === 1 && si.id != null) byKey.set("sub/" + si.id, si);
+            if (si.item_type === 2 && si.id != null) byKey.set("bundle/" + si.id, si);
+        }
+        const deals = [];
+        const seen = new Set();
+        for (const it of items) {
+            const key = dealKeyOf(it);
+            if (seen.has(key)) continue;
+            seen.add(key);
+            const si =
+                byKey.get(key) ||
+                storeItems.find((x) =>
+                    (x.purchase_options || []).some((o) =>
+                        it.bundleid ? o.bundleid === it.bundleid : o.packageid === it.packageid
+                    )
+                );
+            const opt = pickDealOption(si, it) || {};
+            let endTs = 0;
+            for (const d of opt.active_discounts || []) {
+                const t = Number(d.discount_end_date) || 0;
+                if (t > endTs) endTs = t;
+            }
+            const pct = Number(opt.discount_pct) || 0;
+            const priceText =
+                opt.formatted_final_price ||
+                (it.amount != null ? (Number(it.amount) / 100).toFixed(2) : "");
+            const pm = String(priceText).match(/^[^\d\-.,]+/);
+            const pricePrefix = pm ? pm[0] : "";
+            const priceCents = Number(opt.final_price_in_cents) || (it.amount != null ? Number(it.amount) : 0);
+            const included =
+                si && Array.isArray(si.included_appids)
+                    ? si.included_appids.map(String)
+                    : si && si.appid
+                    ? [String(si.appid)]
+                    : [];
+            deals.push({
+                key,
+                kind: it.bundleid ? "bundle" : "sub",
+                id: it.bundleid || it.packageid,
+                packageid: it.packageid,
+                bundleid: it.bundleid,
+                name: (si && si.name) || opt.purchase_option_name || key,
+                storePath: (si && si.store_url_path) || "",
+                appid: si && si.appid ? String(si.appid) : included[0] || "",
+                included,
+                pct,
+                endTs,
+                priceCents,
+                priceText,
+                pricePrefix,
+                originalText: opt.formatted_original_price || "",
+                low: null,
+            });
+        }
+        return deals;
+    }
+
+    /* ---------- IsThereAnyDeal: Steam 商店史低 (storeLow) ---------- */
+    let itadSess = null;
+    let itadBusy = false;
+    let itadLastAt = 0;
+    let itadMapsCache = null;
+
+    function gmRequest(opts) {
+        return new Promise((resolve, reject) => {
+            if (typeof GM_xmlhttpRequest !== "function") {
+                reject(new Error("GM_xmlhttpRequest 不可用"));
+                return;
+            }
+            GM_xmlhttpRequest({
+                method: opts.method || "GET",
+                url: opts.url,
+                headers: opts.headers || {},
+                data: opts.data,
+                timeout: opts.timeout || 20000,
+                onload: (res) => resolve({ status: res.status, responseText: res.responseText || "" }),
+                onerror: () => reject(new Error("网络错误")),
+                ontimeout: () => reject(new Error("请求超时")),
+            });
+        });
+    }
+
+    function itadMaps() {
+        if (itadMapsCache) return itadMapsCache;
+        const read = (k) => {
+            try {
+                return JSON.parse(GM_getValue(k, "{}")) || {};
+            } catch (e) {
+                return {};
+            }
+        };
+        itadMapsCache = {
+            gid: read("fac_itad_gid"),
+            low: read("fac_itad_low"),
+            miss: read("fac_itad_miss"),
+        };
+        return itadMapsCache;
+    }
+
+    function itadSave(kind) {
+        try {
+            GM_setValue("fac_itad_" + kind, JSON.stringify(itadMaps()[kind]));
+        } catch (e) {}
+    }
+
+    async function itadSession(force) {
+        if (!force && itadSess && Date.now() - itadSess.at < ITAD_CFG.sessMs) return itadSess;
+        const res = await gmRequest({ url: ITAD_CFG.home, headers: { Accept: "text/html" }, timeout: 15000 });
+        if (res.status !== 200) throw new Error("ITAD 首页 HTTP " + res.status);
+        const m = String(res.responseText || "").match(/"token"\s*:\s*"([^"]+)"/);
+        if (!m) throw new Error("ITAD 首页没有 token");
+        itadSess = { token: m[1], at: Date.now() };
+        return itadSess;
+    }
+
+    function itadHeaders(cc, sess) {
+        const h = {
+            Accept: "application/json",
+            "Content-Type": "application/json",
+            Origin: "https://isthereanydeal.com",
+            Referer: "https://isthereanydeal.com/",
+        };
+        if (sess) {
+            h["ITAD-SessionToken"] = sess.token;
+            h["Cookie"] = (cc ? "country=" + cc + "; " : "") + "sess2=" + sess.token;
+        }
+        return h;
+    }
+
+    async function itadLookup(keys, cc, sess) {
+        const res = await gmRequest({
+            method: "POST",
+            url: ITAD_CFG.lookup,
+            headers: itadHeaders(cc, sess),
+            data: JSON.stringify(keys),
+            timeout: 20000,
+        });
+        if (res.status !== 200) throw new Error("ITAD lookup HTTP " + res.status);
+        return JSON.parse(res.responseText || "{}") || {};
+    }
+
+    async function itadGameInfo(gid, cc, sess) {
+        const res = await gmRequest({
+            method: "POST",
+            url: ITAD_CFG.info,
+            headers: itadHeaders(cc, sess),
+            data: JSON.stringify({ gid: gid }),
+            timeout: 20000,
+        });
+        if (res.status !== 200) throw new Error("ITAD info HTTP " + res.status);
+        const j = JSON.parse(res.responseText || "null");
+        const deals = j && Array.isArray(j.deals) ? j.deals : [];
+        const d = deals.find((x) => x && Number(x.shop) === ITAD_CFG.shop);
+        if (!d) return { none: true, at: Date.now() };
+        const lowCents = d.storeLow && d.storeLow[0] != null ? Number(d.storeLow[0]) : 0;
+        if (!isFinite(lowCents) || lowCents <= 0) return { none: true, at: Date.now() };
+        const nowCents = d.priceNew && d.priceNew[0] != null ? Number(d.priceNew[0]) : 0;
+        return {
+            lowCents,
+            nowCents,
+            cur: (d.storeLow && d.storeLow[1]) || "",
+            at: Date.now(),
+        };
+    }
+
+    async function fillItadLows(deals, onChange) {
+        if (!deals.length || typeof GM_xmlhttpRequest !== "function") return;
+        const cc = userCountry || "";
+        const maps = itadMaps();
+        const now = Date.now();
+        const pending = [];
+        for (const d of deals) {
+            const ck = d.key + "|" + cc;
+            const cached = maps.low[ck];
+            if (cached && (cached.none ? now - cached.at < ITAD_CFG.missMs : now - cached.at < ITAD_CFG.lowMs)) {
+                d.low = cached;
+                continue;
+            }
+            if (!cached && maps.miss[ck] && now - maps.miss[ck] < ITAD_CFG.missMs) continue;
+            pending.push(d);
+        }
+        if (!pending.length) {
+            if (onChange) onChange();
+            return;
+        }
+        if (itadBusy) {
+            if (onChange) onChange();
+            return;
+        }
+        itadBusy = true;
+        try {
+            let sess = null;
+            try {
+                sess = await itadSession(false);
+            } catch (e) {
+                console.warn("[FAC] ITAD 会话获取失败", e && e.message ? e.message : e);
+            }
+            if (!sess) return;
+            const needKeys = [];
+            for (const d of pending) {
+                if (!maps.gid[d.key] && needKeys.indexOf(d.key) === -1) needKeys.push(d.key);
+            }
+            if (needKeys.length) {
+                try {
+                    const got = await itadLookup(needKeys, cc, sess);
+                    for (const k of needKeys) if (got[k]) maps.gid[k] = got[k];
+                    itadSave("gid");
+                } catch (e) {
+                    console.warn("[FAC] ITAD lookup 失败", e && e.message ? e.message : e);
+                }
+            }
+            for (const d of pending) {
+                const ck = d.key + "|" + cc;
+                const gid = maps.gid[d.key];
+                if (!gid) {
+                    maps.miss[ck] = Date.now();
+                    itadSave("miss");
+                    continue;
+                }
+                const wait = itadLastAt + ITAD_CFG.gapMs - Date.now();
+                if (wait > 0) await new Promise((r) => setTimeout(r, wait));
+                itadLastAt = Date.now();
+                try {
+                    const info = await itadGameInfo(gid, cc, sess);
+                    maps.low[ck] = info;
+                    itadSave("low");
+                    d.low = info;
+                } catch (e) {
+                    console.warn("[FAC] ITAD info 失败", d.key, e && e.message ? e.message : e);
+                }
+                if (onChange) onChange();
+            }
+        } finally {
+            itadBusy = false;
+            if (onChange) onChange();
+        }
+    }
+
+    function fmtCents(cents, deal) {
+        const n = Number(cents) / 100;
+        if (!isFinite(n) || n <= 0) return "";
+        const num = n.toLocaleString("zh-TW", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+        if (deal && deal.pricePrefix) return deal.pricePrefix + num;
+        return num;
+    }
+
+    function dealLowText(d) {
+        if (!d.low) return { text: "史低查询中…", cls: "fac_low fac_low--pending", title: "Steam 史低查询中 (IsThereAnyDeal)" };
+        if (d.low.none) return null;
+        const lowText = fmtCents(d.low.lowCents, d);
+        const hit = d.priceCents > 0 && d.low.lowCents > 0 && d.priceCents <= d.low.lowCents;
+        if (hit) {
+            return {
+                text: "🔥 史低",
+                cls: "fac_low fac_low--hit",
+                title: "当前 " + d.priceText + " 已是 Steam 史低（数据来自 IsThereAnyDeal）",
+            };
+        }
+        return {
+            text: "史低 " + lowText,
+            cls: "fac_low",
+            title: "当前 " + d.priceText + "，Steam 史低 " + lowText + "（数据来自 IsThereAnyDeal）",
+        };
+    }
+
+    /* ---------- 面板里的优惠列表 ---------- */
+    function renderDeals() {
+        const box = document.querySelector(".fac_deals");
+        if (!box) return;
+        while (box.firstChild) box.removeChild(box.firstChild);
+
+        const head = document.createElement("div");
+        head.className = "fac_deals-head";
+        const title = document.createElement("b");
+        title.textContent = "购物车优惠";
+        head.appendChild(title);
+        const sub = document.createElement("span");
+        sub.className = "fac_deals-sub";
+        if (dealState.loading) sub.textContent = "读取中…";
+        else if (dealState.error) sub.textContent = dealState.error;
+        else if (dealState.deals.length) sub.textContent = dealState.deals.length + " 项 · 折扣到期 / SteamDB / 史低";
+        head.appendChild(sub);
+        const ref = document.createElement("button");
+        ref.type = "button";
+        ref.className = "fac_deals-refresh";
+        ref.title = "刷新优惠信息";
+        ref.textContent = "↻";
+        ref.addEventListener("click", () => refreshDeals(true));
+        head.appendChild(ref);
+        box.appendChild(head);
+
+        if (dealState.error) return;
+        if (!dealState.loading && !dealState.deals.length) {
+            const empty = document.createElement("div");
+            empty.className = "fac_deals-empty";
+            empty.textContent = "购物车为空";
+            box.appendChild(empty);
+            return;
+        }
+        for (const d of dealState.deals) {
+            const row = document.createElement("div");
+            row.className = "fac_deal";
+            row.dataset.key = d.key;
+
+            const db = document.createElement("a");
+            db.className = "fac_db";
+            db.href = dbUrlFor(d.kind, d.id);
+            db.target = "_blank";
+            db.rel = "noopener noreferrer";
+            db.title = "SteamDB 价格历史";
+            db.innerHTML = DB_SVG;
+            row.appendChild(db);
+
+            const nameEl = document.createElement(d.storePath ? "a" : "span");
+            nameEl.className = "fac_deal-name";
+            nameEl.textContent = d.name;
+            if (d.storePath) {
+                nameEl.href = "https://store.steampowered.com/" + String(d.storePath).replace(/^\/+/, "");
+                nameEl.target = "_blank";
+                nameEl.rel = "noopener noreferrer";
+            }
+            row.appendChild(nameEl);
+
+            if (d.pct) {
+                const pct = document.createElement("span");
+                pct.className = "fac_deal-disc";
+                pct.textContent = "-" + d.pct + "%";
+                row.appendChild(pct);
+            }
+            const price = document.createElement("span");
+            price.className = "fac_deal-price";
+            price.textContent = d.priceText;
+            row.appendChild(price);
+            if (d.originalText && d.pct) {
+                const orig = document.createElement("span");
+                orig.className = "fac_deal-orig";
+                orig.textContent = d.originalText;
+                row.appendChild(orig);
+            }
+            if (d.endTs) {
+                const badge = document.createElement("span");
+                badge.className = "fac_badge fac_badge--" + dealSeverity(d.endTs);
+                badge.dataset.endTs = String(d.endTs);
+                badge.textContent = "⏳ " + remainLabel(d.endTs);
+                badge.title = "折扣到期: " + absTime(d.endTs);
+                row.appendChild(badge);
+            }
+            const lowV = dealLowText(d);
+            if (lowV) {
+                const low = document.createElement("span");
+                low.className = lowV.cls;
+                low.textContent = lowV.text;
+                low.title = lowV.title;
+                row.appendChild(low);
+            }
+            box.appendChild(row);
+        }
+    }
+
+    /* ---------- Steam 购物车行内徽章 (像 CycleNine 版那样贴在标题旁) ---------- */
+    function visibleMainPanels() {
+        return [...document.querySelectorAll("section > div:last-child > div[class$='Panel']")].filter(
+            (el) => el.getClientRects().length > 0
+        );
+    }
+
+    function isRemoveLeaf(el) {
+        if (!el || el.closest(".fac_marks")) return false;
+        const t = normTxt(el.textContent);
+        if (!/^(移除|删除|删掉|去掉|移出购物车|remove|delete)$/i.test(t)) return false;
+        for (const c of el.children) if (normTxt(c.textContent)) return false;
+        return true;
+    }
+
+    function findCartRows() {
+        const rows = [];
+        for (const main of visibleMainPanels()) {
+            for (const el of main.querySelectorAll("div,button,a,span")) {
+                if (!isRemoveLeaf(el) || !el.getClientRects().length) continue;
+                let cur = el;
+                for (let i = 0; i < 12 && cur.parentElement; i++) {
+                    cur = cur.parentElement;
+                    if (cur === main) break;
+                    const links = cur.querySelectorAll('a[href*="/app/"],a[href*="/bundle/"],a[href*="/sub/"]');
+                    if (!links.length) continue;
+                    const removeCount = [...cur.querySelectorAll("div,button,a,span")].filter(
+                        (x) => isRemoveLeaf(x) && x.getClientRects().length
+                    ).length;
+                    if (removeCount !== 1) break;
+                    rows.push({ rowEl: cur, links: [...links].map((a) => a.getAttribute("href") || "") });
+                    break;
+                }
+            }
+        }
+        return rows;
+    }
+
+    function rowDeal(row, deals) {
+        const appids = [];
+        const subs = [];
+        const bundles = [];
+        for (const href of row.links) {
+            let mm = href.match(/\/app\/(\d+)/);
+            if (mm) appids.push(mm[1]);
+            mm = href.match(/\/bundle\/(\d+)/);
+            if (mm) bundles.push(mm[1]);
+            mm = href.match(/\/sub\/(\d+)/);
+            if (mm) subs.push(mm[1]);
+        }
+        if (bundles.length) {
+            const d = deals.find((x) => x.kind === "bundle" && bundles.indexOf(String(x.id)) !== -1);
+            if (d) return d;
+        }
+        if (subs.length) {
+            const d = deals.find((x) => x.kind === "sub" && subs.indexOf(String(x.id)) !== -1);
+            if (d) return d;
+        }
+        for (const appid of appids) {
+            const d = deals.find(
+                (x) => (x.appid && x.appid === appid) || (x.included || []).indexOf(appid) !== -1
+            );
+            if (d) return d;
+        }
+        return null;
+    }
+
+    function titleTextNoMarks(el) {
+        let out = "";
+        for (const n of el.childNodes) {
+            if (n.nodeType === 3) out += n.nodeValue;
+            else if (n.nodeType === 1 && !(n.classList && n.classList.contains("fac_marks"))) {
+                out += n.textContent;
+            }
+        }
+        return normTxt(out);
+    }
+
+    function findTitleHost(rowEl, name) {
+        let hit = null;
+        for (const el of rowEl.querySelectorAll("div,span,a,h1,h2,h3,h4,p")) {
+            if (el.closest(".fac_marks")) continue;
+            if (sameTxt(titleTextNoMarks(el), name)) {
+                if (!hit || hit.contains(el)) hit = el;
+            }
+        }
+        if (hit) return hit;
+        for (const el of rowEl.querySelectorAll("div,span")) {
+            if (el.closest(".fac_marks") || el.closest("a") || el.closest("button")) continue;
+            if (el.children.length === 0 && normTxt(el.textContent).length >= 2) return el;
+        }
+        return null;
+    }
+
+    function makeDbMark(d) {
+        const a = document.createElement("a");
+        a.className = "fac_db";
+        a.href = dbUrlFor(d.kind, d.id);
+        a.target = "_blank";
+        a.rel = "noopener noreferrer";
+        a.title = "SteamDB 价格历史";
+        a.innerHTML = DB_SVG;
+        a.addEventListener("click", (ev) => ev.stopPropagation());
+        return a;
+    }
+
+    function applyRowMarks() {
+        const deals = dealState.deals;
+        if (!deals.length) return;
+        const bucket = Math.floor(Date.now() / 60000);
+        for (const row of findCartRows()) {
+            const d = rowDeal(row, deals);
+            if (!d) continue;
+            const host = findTitleHost(row.rowEl, d.name);
+            if (!host) continue;
+            let marks = host.querySelector(".fac_marks");
+            if (!marks) {
+                marks = document.createElement("span");
+                marks.className = "fac_marks";
+                host.appendChild(marks);
+            }
+            const sig =
+                d.key + "|" + d.pct + "|" + d.endTs + "|" + (d.low ? JSON.stringify(d.low) : "") + "|" + bucket;
+            if (marks.dataset.sig === sig && marks.firstChild) continue;
+            marks.dataset.sig = sig;
+            marks.dataset.key = d.key;
+            while (marks.firstChild) marks.removeChild(marks.firstChild);
+            marks.appendChild(makeDbMark(d));
+            if (d.endTs) {
+                const b = document.createElement("span");
+                b.className = "fac_badge fac_badge--" + dealSeverity(d.endTs);
+                b.dataset.endTs = String(d.endTs);
+                b.textContent = "⏳ " + remainLabel(d.endTs);
+                b.title = "折扣到期: " + absTime(d.endTs);
+                marks.appendChild(b);
+            }
+            const lowV = dealLowText(d);
+            if (lowV) {
+                const l = document.createElement("span");
+                l.className = lowV.cls;
+                l.textContent = lowV.text;
+                l.title = lowV.title;
+                marks.appendChild(l);
+            }
+        }
+    }
+
+    async function refreshDeals(force = false) {
+        if (dealState.loading) return;
+        dealState.loading = true;
+        dealState.error = "";
+        renderDeals();
+        try {
+            await ensureCountry();
+            const items = await getCartItemsForDeals();
+            if (items === null) {
+                dealState.error = "无法读取购物车";
+                dealState.loading = false;
+                renderDeals();
+                return;
+            }
+            if (force) {
+                const maps = itadMaps();
+                const cc = userCountry || "";
+                for (const k of Object.keys(maps.miss)) delete maps.miss[k];
+                itadSave("miss");
+                for (const k of Object.keys(maps.low)) {
+                    if (k.endsWith("|" + cc)) maps.low[k].at = 0;
+                }
+                itadSave("low");
+            }
+            const deals = await buildDeals(items);
+            dealState.deals = deals;
+            dealState.loading = false;
+            renderDeals();
+            applyRowMarks();
+            if (deals.length) {
+                await fillItadLows(deals, () => {
+                    renderDeals();
+                    applyRowMarks();
+                });
+            }
+        } catch (e) {
+            console.error("[FAC] 优惠信息读取失败", e);
+            dealState.error = "读取失败: " + (e && e.message ? e.message : e);
+            dealState.loading = false;
+            renderDeals();
+        }
+    }
+
     // 进度框: 只显示 #fac_diag, 无确认按钮, 由流程自己 Swal.close()
     function showProgressDialog() {
         return Swal.fire({
@@ -1815,4 +2549,44 @@ textarea.fac_inputbox {
   border: gray;
   border-radius: 5px;
 }
+
+/* ===== 购物车优惠 (折扣到期 / SteamDB / 史低) ===== */
+.fac_deals {
+  margin-top: 8px;
+  padding-top: 6px;
+  border-top: 1px solid rgba(255,255,255,.12);
+  font-size: 12px;
+  line-height: 1.7;
+  color: #c7d5e0;
+}
+.fac_deals-head { display:flex; align-items:center; gap:8px; margin-bottom:3px; }
+.fac_deals-head b { color:#66c0f4; font-weight:600; }
+.fac_deals-sub { color:#8f98a0; font-size:11px; flex:1 1 auto; }
+.fac_deals-refresh { padding:0 6px; font-size:12px; line-height:18px; cursor:pointer; color:#c7d5e0; background:#3d4450; border:1px solid #55606b; border-radius:3px; }
+.fac_deals-refresh:hover { color:#fff; background:#4c5866; }
+.fac_deal { display:flex; align-items:center; flex-wrap:wrap; gap:6px; padding:2px 0; }
+.fac_deal + .fac_deal { border-top:1px dashed rgba(255,255,255,.07); }
+.fac_deal-name { color:#66c0f4; text-decoration:none; font-weight:600; }
+.fac_deal-name:hover { text-decoration:underline; }
+.fac_deal-disc { color:#a4d007; font-weight:700; }
+.fac_deal-price { color:#fff; font-weight:600; }
+.fac_deal-orig { color:#8f98a0; text-decoration:line-through; font-size:11px; }
+.fac_deals-empty, .fac_low--pending { color:#8f98a0; }
+.fac_db { display:inline-flex; width:14px; height:14px; color:#66c0f4; vertical-align:middle; flex:0 0 auto; }
+.fac_db svg { width:100%; height:100%; display:block; }
+.fac_badge {
+  display:inline-flex; align-items:center; gap:2px; padding:0 6px; border-radius:9px;
+  font-size:11px; line-height:16px; white-space:nowrap; font-variant-numeric:tabular-nums;
+  color:#66c0f4; background:rgba(102,192,244,.12); border:1px solid rgba(102,192,244,.45);
+}
+.fac_badge--week { color:#ffd166; border-color:rgba(255,209,102,.5); background:rgba(255,209,102,.12); }
+.fac_badge--soon { color:#ffb84d; border-color:rgba(255,184,77,.55); background:rgba(255,184,77,.14); }
+.fac_badge--urgent { color:#ff6b6b; border-color:rgba(255,107,107,.6); background:rgba(255,107,107,.16); }
+.fac_badge--expired { color:#8f98a0; border-color:rgba(143,152,160,.45); background:rgba(143,152,160,.12); }
+.fac_low {
+  display:inline-flex; align-items:center; padding:0 6px; border-radius:9px; font-size:11px; line-height:16px;
+  white-space:nowrap; color:#8f98a0; background:rgba(143,152,160,.1); border:1px solid rgba(143,152,160,.35);
+}
+.fac_low--hit { color:#a4d007; border-color:rgba(164,208,7,.55); background:rgba(164,208,7,.12); font-weight:700; }
+.fac_marks { display:inline-flex; align-items:center; flex-wrap:wrap; gap:4px; margin-left:6px; vertical-align:middle; }
 `);
