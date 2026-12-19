@@ -4,7 +4,7 @@
 // @namespace       https://blog.chrxw.com/fac-patch
 // @supportURL      https://blog.chrxw.com/scripts.html
 // @contributionURL https://afdian.com/@chr233
-// @version         5.6
+// @version         5.7
 // @description:zh-CN  超级方便的添加购物车体验, 不用跳转商店页, 附带导入导出购物车与观察清单功能. 已适配 2026-12 新版 Steam 商店. 附购物车折扣到期时间、SteamDB 链接与 Steam 史低显示.
 // @description     Add to cart without redirect to cart page, also provide import/export cart and watchlist features. Patched for the 2026-12 Steam store update. Shows discount expiry, SteamDB links and Steam all-time low for cart items.
 // @author          Chr_
@@ -1753,6 +1753,77 @@
         });
     }
 
+    // 同源 /um/StoreBrowse/GetItems/: 带登录 cookie 的个人化商品信息。套装若已拥有部分内容,
+    // purchase_options 里的价格就是补齐价 (与商店页/购物车页显示一致), 并带 combined_discount_pct /
+    // price_before_bundle_discount 等页面显示用的字段。返回形状对齐 api.steampowered.com JSON 版。
+    async function umGetStoreItems(ids) {
+        const bytes = [];
+        for (const x of ids) {
+            if (x.appid != null) bytes.push(...pbMsg(1, pbUInt(1, Number(x.appid))));
+            else if (x.packageid != null) bytes.push(...pbMsg(1, pbUInt(2, Number(x.packageid))));
+            else if (x.bundleid != null) bytes.push(...pbMsg(1, pbUInt(3, Number(x.bundleid))));
+        }
+        bytes.push(
+            ...pbMsg(2, [...pbString(1, storeLanguage || "english"), ...pbString(3, userCountry || "TW")])
+        );
+        bytes.push(...pbMsg(3, [...pbUInt(7, 1), ...pbUInt(16, 1)]));
+        const r = await fetch(
+            "/um/StoreBrowse/GetItems/?input_protobuf_encoded=" + encodeURIComponent(toBase64(bytes)),
+            { credentials: "same-origin", headers: { Accept: "application/octet-stream" } }
+        );
+        if (r.status !== 200) throw new Error("HTTP " + r.status);
+        const buf = new Uint8Array(await r.arrayBuffer());
+        if (!buf.length) throw new Error("空响应");
+        const out = [];
+        for (const itemF of pbAll(pbDecode(buf), 1)) {
+            const it = pbDecode(itemF.value);
+            const opts = [];
+            for (const optF of pbAll(it, 40)) {
+                const of = pbDecode(optF.value);
+                const opt = {};
+                if (pbNum(of, 1)) opt.packageid = pbNum(of, 1);
+                if (pbNum(of, 2)) opt.bundleid = pbNum(of, 2);
+                opt.purchase_option_name = pbStr(of, 3);
+                if (pbBig(of, 5)) opt.final_price_in_cents = pbBig(of, 5);
+                if (pbBig(of, 6)) opt.original_price_in_cents = pbBig(of, 6);
+                opt.formatted_final_price = pbStr(of, 8);
+                opt.formatted_original_price = pbStr(of, 9);
+                opt.discount_pct = pbNum(of, 10);
+                opt.bundle_discount_pct = pbNum(of, 12);
+                if (pbBig(of, 14)) opt.price_before_bundle_discount = pbBig(of, 14);
+                opt.formatted_price_before_bundle_discount = pbStr(of, 15);
+                opt.active_discounts = pbAll(of, 20).map((dF) => {
+                    const df = pbDecode(dF.value);
+                    return {
+                        discount_amount: pbBig(df, 1),
+                        discount_description: pbStr(df, 2),
+                        discount_end_date: pbNum(df, 3),
+                    };
+                });
+                if (pbNum(of, 31)) opt.user_can_purchase_as_gift = true;
+                if (pbNum(of, 57)) opt.combined_discount_pct = pbNum(of, 57);
+                opts.push(opt);
+            }
+            const itemType = pbNum(it, 1);
+            const itemId = pbNum(it, 2);
+            let bestOpt = null;
+            if (itemType === 2) bestOpt = opts.find((o) => o.bundleid === itemId) || opts[0] || null;
+            else if (itemType === 1) bestOpt = opts.find((o) => o.packageid === itemId && o.bundleid == null) || opts[0] || null;
+            else bestOpt = opts.find((o) => (o.active_discounts || []).length) || opts[0] || null;
+            out.push({
+                item_type: itemType,
+                id: itemId,
+                appid: pbNum(it, 9) || undefined,
+                name: pbStr(it, 6),
+                store_url_path: pbStr(it, 7),
+                included_appids: pbAll(it, 12).map((f) => Number(f.value)),
+                purchase_options: opts,
+                best_purchase_option: bestOpt || undefined,
+            });
+        }
+        return out;
+    }
+
     // 获取游戏详情
     function getStoreItem(appIds = null, subIds = null, bundleIds = null) {
         return new Promise(async (resolve, reject) => {
@@ -1791,6 +1862,18 @@
                     include_all_purchase_options: true,
                 },
             };
+            // 先走同源 /um (个人化价格: 套装补齐价); 不在商店域或失败时退回 api JSON (匿名价)
+            if (typeof location !== "undefined" && /(^|\.)store\.steampowered\.com$/.test(location.hostname)) {
+                try {
+                    const items = await umGetStoreItems(ids);
+                    if (items && items.length) {
+                        resolve(items);
+                        return;
+                    }
+                } catch (e) {
+                    console.warn("[FAC] um GetItems 失败, 回退 api", e && e.message ? e.message : e);
+                }
+            }
             const json = encodeURI(JSON.stringify(payload));
             fetch(
                 `https://api.steampowered.com/IStoreBrowseService/GetItems/v1/?input_json=${json}`,
@@ -2243,13 +2326,33 @@
         return best || opts[0] || null;
     }
 
-    function optionDealFields(opt) {
+    // 商店页/购物车页对套装显示的是 combined 折扣与「套裝折扣前」原价 (个人化);
+    // /um 个人化 GetItems 的 discount_pct / original_price 只是其中一层折扣。
+    function optionDisplayPct(opt, kind) {
+        const combined = Number(opt && opt.combined_discount_pct) || 0;
+        if (kind === "bundle" && combined > 0) return combined;
+        return Number(opt && opt.discount_pct) || 0;
+    }
+
+    function optionDisplayOriginal(opt, kind) {
+        if (
+            kind === "bundle" &&
+            Number(opt && opt.combined_discount_pct) > 0 &&
+            opt.formatted_price_before_bundle_discount
+        ) {
+            return opt.formatted_price_before_bundle_discount;
+        }
+        return (opt && opt.formatted_original_price) || "";
+    }
+
+    function optionDealFields(opt, kind) {
         const out = {};
         if (!opt) return out;
-        const pct = Number(opt.discount_pct) || 0;
+        const pct = optionDisplayPct(opt, kind);
         if (pct) out.pct = pct;
         if (opt.formatted_final_price) out.priceText = opt.formatted_final_price;
-        if (opt.formatted_original_price) out.originalText = opt.formatted_original_price;
+        const orig = optionDisplayOriginal(opt, kind);
+        if (orig) out.originalText = orig;
         if (opt.final_price_in_cents != null) out.priceCents = Number(opt.final_price_in_cents) || 0;
         let endTs = 0;
         for (const d of opt.active_discounts || []) {
@@ -2269,7 +2372,7 @@
         if (si.appid != null && rec.kind !== "app") patch.appid = String(si.appid);
         if (Array.isArray(si.included_appids)) patch.included = si.included_appids.map(String);
         if (rec.kind === "sub" || rec.kind === "bundle") {
-            Object.assign(patch, optionDealFields(pickOwnStoreOption(si, rec.kind)));
+            Object.assign(patch, optionDealFields(pickOwnStoreOption(si, rec.kind), rec.kind));
         }
         return normalizeWatchItem(patch);
     }
@@ -2301,6 +2404,64 @@
                 if (!si) continue;
                 Object.assign(r, applyStoreItemToWatch(r, si));
             }
+        }
+    }
+
+    // 观察清单价格同步: 在购物车里的条目用购物车行上的实际价格; 其余条目用同源个人化
+    // GetItems 重新取价 (套装补齐价与商店/购物车页一致). 有变化才写回并重画.
+    function watchPriceSnapshot(it) {
+        return JSON.stringify([
+            it.name, it.storePath, it.appid, it.included, it.pct, it.endTs,
+            it.priceCents, it.priceText, it.pricePrefix, it.originalText,
+        ]);
+    }
+
+    function watchItemWithDeal(it, deal) {
+        const next = Object.assign({}, it, {
+            name: deal.name || it.name,
+            storePath: deal.storePath || it.storePath,
+            appid: deal.appid || it.appid,
+            included:
+                Array.isArray(deal.included) && deal.included.length
+                    ? deal.included.map(String)
+                    : it.included,
+            pct: deal.pct || 0,
+            endTs: deal.endTs || 0,
+            priceCents: deal.priceCents || 0,
+            priceText: deal.priceText || "",
+            pricePrefix: deal.pricePrefix || "",
+            originalText: deal.originalText || "",
+        });
+        return normalizeWatchItem(next);
+    }
+
+    async function syncWatchlistPrices(deals) {
+        if (!watchState.items.length) return;
+        let changed = false;
+        const dealByKey = new Map((deals || []).map((d) => [d.key, d]));
+        const rest = [];
+        for (const it of watchState.items) {
+            const deal = dealByKey.get(it.key);
+            if (!deal) {
+                rest.push(it);
+                continue;
+            }
+            const next = watchItemWithDeal(it, deal);
+            if (next && watchPriceSnapshot(it) !== watchPriceSnapshot(next)) {
+                Object.assign(it, next);
+                changed = true;
+            }
+        }
+        if (rest.length) {
+            const before = new Map(rest.map((r) => [r, watchPriceSnapshot(r)]));
+            await enrichWatchRecords(rest);
+            for (const r of rest) {
+                if (before.get(r) !== watchPriceSnapshot(r)) changed = true;
+            }
+        }
+        if (changed) {
+            saveWatchlist();
+            renderWatchlist();
         }
     }
 
@@ -2955,8 +3116,8 @@
                 const t = Number(d.discount_end_date) || 0;
                 if (t > endTs) endTs = t;
             }
-            // 购物车行上的 price_when_added 才是购物车页实际显示的金额：套装（bundle）
-            // 若已拥有其中部分内容，购物车价是补齐价，GetItems 的标价仍是整套价。
+            // 购物车行上的 price_when_added 才是购物车页实际显示的金额 (已拥有部分套装时是补齐价);
+            // 同源 /um GetItems 现在也给补齐价, 但购物车行仍是最终依据。
             const optPriceText = String(opt.formatted_final_price || "").trim();
             const optCents = Number(opt.final_price_in_cents) || 0;
             const optPrefixMatch = optPriceText.match(/^[^\d\-.,]+/);
@@ -2971,10 +3132,10 @@
                 (hasCartPrice && cartCents != null
                     ? optPrefix + (cartCents / 100).toFixed(2)
                     : optPriceText);
-            // 购物车价与 GetItems 标价不同时（已拥有部分套装的补齐价），GetItems 的折扣与
-            // 原价描述的是整套价，不能再套到实际购物车价上。
+            // 购物车价与 GetItems 标价不同时 (价格已变动), GetItems 的折扣与原价不能再套到购物车价上。
             const priceDiffers = hasCartPrice && optCents > 0 && priceCents !== optCents;
-            const pct = priceDiffers ? 0 : Number(opt.discount_pct) || 0;
+            const kind = it.bundleid ? "bundle" : "sub";
+            const pct = priceDiffers ? 0 : optionDisplayPct(opt, kind);
             const pm = String(priceText).match(/^[^\d\-.,]+/);
             const pricePrefix = pm ? pm[0] : "";
             const included =
@@ -2985,7 +3146,7 @@
                     : [];
             deals.push({
                 key,
-                kind: it.bundleid ? "bundle" : "sub",
+                kind,
                 id: it.bundleid || it.packageid,
                 packageid: it.packageid,
                 bundleid: it.bundleid,
@@ -2996,10 +3157,9 @@
                 pct,
                 endTs,
                 priceCents,
-                catalogPriceCents: optCents,
                 priceText,
                 pricePrefix,
-                originalText: priceDiffers ? "" : opt.formatted_original_price || "",
+                originalText: priceDiffers ? "" : optionDisplayOriginal(opt, kind),
                 low: null,
             });
         }
@@ -3199,9 +3359,8 @@
         if (!d.low) return { text: "史低查询中…", cls: "fac_low fac_low--pending", title: "Steam 史低查询中 (IsThereAnyDeal)" };
         if (d.low.none) return null;
         const lowText = fmtCents(d.low.lowCents, d);
-        // 史低是商店标价（整套）的历史低点；购物车补齐价（已拥有部分套装）不能直接跟它比。
-        const cmpCents = d.catalogPriceCents != null ? d.catalogPriceCents : d.priceCents;
-        const hit = cmpCents > 0 && d.low.lowCents > 0 && cmpCents <= d.low.lowCents;
+        // 史低比较用的是列表显示的实际价格 (含套装补齐价).
+        const hit = d.priceCents > 0 && d.low.lowCents > 0 && d.priceCents <= d.low.lowCents;
         if (hit) {
             return {
                 text: "🔥 史低",
@@ -3561,6 +3720,9 @@
                 dealState.loading = false;
                 renderDeals();
                 applyRowMarks();
+                syncWatchlistPrices([]).catch((e) =>
+                    console.warn("[FAC] 观察清单价格同步失败", e && e.message ? e.message : e)
+                );
                 return;
             }
             if (force) {
@@ -3578,6 +3740,9 @@
             dealState.loading = false;
             renderDeals();
             applyRowMarks();
+            syncWatchlistPrices(deals).catch((e) =>
+                console.warn("[FAC] 观察清单价格同步失败", e && e.message ? e.message : e)
+            );
             if (deals.length) {
                 await fillItadLows(deals, () => {
                     renderDeals();
@@ -3650,6 +3815,8 @@
             moveWatchlistToCart,
             importWatchlistText,
             renderWatchlist,
+            dealLowText,
+            syncWatchlistPrices,
             setWatch: (items) => {
                 watchState.items = normalizeWatchlist(items);
                 saveWatchlist();

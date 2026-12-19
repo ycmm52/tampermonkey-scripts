@@ -146,6 +146,7 @@ export class FakeSteam {
     if (url.includes("/um/AccountCart/GetCart/")) return this.getCartResponse();
     if (url.includes("/um/AccountCart/AddItemsToCart/")) return this.addResponse(init.body);
     if (url.includes("/um/AccountCart/RemoveItemFromCart/")) return this.removeResponse(init.body);
+    if (url.includes("/um/StoreBrowse/GetItems/")) return this.storeBrowseUmResponse(url);
     if (url.includes("IStoreBrowseService/GetItems")) return this.storeItemsResponse(url);
     if (url.includes("/cart/") && !url.includes("/um/AccountCart/")) {
       return response(200, Buffer.from("<html><body></body></html>"), "text/html");
@@ -204,6 +205,66 @@ export class FakeSteam {
       this.cart = this.cart.filter((li) => String(li.id) !== id);
     }
     return response(200, encodeCartResponse(this.cart), "application/octet-stream", { "x-eresult": "1" });
+  }
+
+  storeBrowseUmResponse(url) {
+    const u = new URL(url, "https://store.steampowered.com");
+    const raw = u.searchParams.get("input_protobuf_encoded") || "";
+    const req = pbDecode(Uint8Array.from(Buffer.from(raw, "base64")));
+    const ids = [];
+    for (const f of pbAll(req, 1)) {
+      const idf = pbDecode(f.value);
+      const appid = numOf(idf, 1);
+      const packageid = numOf(idf, 2);
+      const bundleid = numOf(idf, 3);
+      ids.push(appid ? { appid } : packageid ? { packageid } : bundleid ? { bundleid } : {});
+    }
+    this.getItemsCalls.push({ via: "um", ids });
+    const body = [];
+    for (const q of ids) {
+      const key = q.packageid != null ? `sub:${q.packageid}` : q.bundleid != null ? `bundle:${q.bundleid}` : `app:${q.appid}`;
+      const item = this.catalog[key];
+      if (!item) continue;
+      const it = [];
+      it.push(...pbUInt(1, item.item_type || 0));
+      it.push(...pbUInt(2, item.id));
+      if (item.appid != null) it.push(...pbUInt(9, item.appid));
+      it.push(...pbStr(6, item.name || ""));
+      it.push(...pbStr(7, item.store_url_path || ""));
+      for (const a of item.included_appids || []) it.push(...pbUInt(12, Number(a)));
+      const optsList = item.purchase_options && item.purchase_options.length
+        ? item.purchase_options
+        : item.best_purchase_option
+        ? [item.best_purchase_option]
+        : [];
+      for (const o of optsList) {
+        const ob = [];
+        if (o.packageid) ob.push(...pbUInt(1, o.packageid));
+        if (o.bundleid) ob.push(...pbUInt(2, o.bundleid));
+        if (o.purchase_option_name) ob.push(...pbStr(3, o.purchase_option_name));
+        if (o.final_price_in_cents != null) ob.push(...pbUInt(5, Number(o.final_price_in_cents)));
+        if (o.original_price_in_cents != null) ob.push(...pbUInt(6, Number(o.original_price_in_cents)));
+        if (o.formatted_final_price) ob.push(...pbStr(8, o.formatted_final_price));
+        if (o.formatted_original_price) ob.push(...pbStr(9, o.formatted_original_price));
+        if (o.discount_pct != null) ob.push(...pbUInt(10, o.discount_pct));
+        if (o.bundle_discount_pct != null) ob.push(...pbUInt(12, o.bundle_discount_pct));
+        if (o.price_before_bundle_discount != null) ob.push(...pbUInt(14, Number(o.price_before_bundle_discount)));
+        if (o.formatted_price_before_bundle_discount) ob.push(...pbStr(15, o.formatted_price_before_bundle_discount));
+        for (const d of o.active_discounts || []) {
+          ob.push(
+            ...pbMsg(20, [
+              ...pbUInt(1, Number(d.discount_amount) || 0),
+              ...pbStr(2, d.discount_description || ""),
+              ...pbUInt(3, Number(d.discount_end_date) || 0),
+            ])
+          );
+        }
+        if (o.combined_discount_pct != null) ob.push(...pbUInt(57, o.combined_discount_pct));
+        it.push(...pbMsg(40, ob));
+      }
+      body.push(...pbMsg(1, it));
+    }
+    return response(200, body, "application/octet-stream");
   }
 
   storeItemsResponse(url) {

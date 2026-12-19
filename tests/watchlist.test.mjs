@@ -441,6 +441,150 @@ test("cart list price follows the actual cart line amount for bundles with owned
   assert.equal(w.priceCents, 26900);
 });
 
+function makePersonalizedBundleCatalog() {
+  const catalog = makeCatalog();
+  catalog["bundle:78600"] = {
+    item_type: 2,
+    id: 78600,
+    name: "Death's Door x Rubinite",
+    store_url_path: "bundle/78600",
+    included_appids: ["894020", "1845250"],
+    purchase_options: [
+      {
+        bundleid: 78600,
+        purchase_option_name: "Death's Door x Rubinite",
+        final_price_in_cents: 26900,
+        original_price_in_cents: 35900,
+        formatted_final_price: "NT$ 269.00",
+        formatted_original_price: "NT$ 359.00",
+        discount_pct: 25,
+        bundle_discount_pct: 10,
+        price_before_bundle_discount: 39900,
+        formatted_price_before_bundle_discount: "NT$ 399.00",
+        combined_discount_pct: 33,
+        active_discounts: [{ discount_end_date: 4102444800 }],
+      },
+    ],
+  };
+  return catalog;
+}
+
+test("cart list mirrors the cart page's personalized bundle discount and original price", async (t) => {
+  const backend = new FakeSteam({
+    catalog: makePersonalizedBundleCatalog(),
+    cart: [{ id: "2001", bundleid: 78600, amount: 26900, priceFormatted: "NT$ 269.00" }],
+  });
+  const h = await boot({ backend });
+  t.after(() => h.close());
+  await h.waitFor(() => h.document.querySelectorAll(".fac_deal").length === 1);
+
+  const row = h.document.querySelector('.fac_deal[data-key="bundle/78600"]');
+  assert.equal(row.querySelector(".fac_deal-price").textContent, "NT$ 269.00");
+  assert.equal(row.querySelector(".fac_deal-disc").textContent, "-33%");
+  assert.equal(row.querySelector(".fac_deal-orig").textContent, "NT$ 399.00");
+  assert.equal(
+    backend.getItemsCalls.some((c) => c.via === "um"),
+    true,
+    "personalized same-origin /um GetItems is used"
+  );
+});
+
+test("watchlist import stores the personalized bundle price from /um GetItems", async (t) => {
+  const backend = new FakeSteam({ catalog: makePersonalizedBundleCatalog(), cart: [] });
+  const h = await boot({ backend, storage: new Map(), initialTab: "watch" });
+  t.after(() => h.close());
+
+  const imp = await h.window.__FAC__.importWatchlistText("bundle/78600");
+  assert.deepEqual(imp.added, ["bundle/78600"]);
+  const w = watchItems(h)[0];
+  assert.equal(w.priceText, "NT$ 269.00");
+  assert.equal(w.priceCents, 26900);
+  assert.equal(w.pct, 33);
+  assert.equal(w.originalText, "NT$ 399.00");
+
+  const row = h.document.querySelector(".fac_watch-item");
+  assert.equal(row.querySelector(".fac_watch-price").textContent, "NT$ 269.00");
+  assert.equal(row.querySelector(".fac_watch-disc").textContent, "-33%");
+});
+
+test("watchlist prices refresh on cart load: cart items use the cart line price, others use /um price", async (t) => {
+  const storage = new Map();
+  storage.set("fac_watchlist", JSON.stringify([
+    {
+      kind: "bundle",
+      id: 78600,
+      name: "Death's Door x Rubinite",
+      priceText: "NT$ 327.00",
+      priceCents: 32700,
+      pct: 50,
+      addedAt: 1,
+      source: "import",
+    },
+  ]));
+  const backend = new FakeSteam({
+    catalog: makePersonalizedBundleCatalog(),
+    cart: [{ id: "2001", bundleid: 78600, amount: 26900, priceFormatted: "NT$ 269.00" }],
+  });
+  const h = await boot({ backend, storage, initialTab: "watch" });
+  t.after(() => h.close());
+
+  await h.waitFor(() => watchItems(h)[0] && watchItems(h)[0].priceText === "NT$ 269.00");
+  const w = watchItems(h)[0];
+  assert.equal(w.priceCents, 26900);
+  assert.equal(w.pct, 33);
+  assert.equal(w.originalText, "NT$ 399.00");
+  assert.equal(w.source, "import", "source preserved");
+  assert.equal(w.addedAt, 1, "addedAt preserved");
+  assert.equal(h.document.querySelector(".fac_watch-price").textContent, "NT$ 269.00");
+});
+
+test("watchlist items not in cart refresh to the personalized /um price", async (t) => {
+  const storage = new Map();
+  storage.set("fac_watchlist", JSON.stringify([
+    {
+      kind: "bundle",
+      id: 78600,
+      name: "Death's Door x Rubinite",
+      priceText: "NT$ 327.00",
+      priceCents: 32700,
+      pct: 50,
+      addedAt: 1,
+      source: "import",
+    },
+  ]));
+  const backend = new FakeSteam({ catalog: makePersonalizedBundleCatalog(), cart: [] });
+  const h = await boot({ backend, storage, initialTab: "watch" });
+  t.after(() => h.close());
+
+  await h.waitFor(() => watchItems(h)[0] && watchItems(h)[0].priceText === "NT$ 269.00");
+  const w = watchItems(h)[0];
+  assert.equal(w.priceCents, 26900);
+  assert.equal(w.pct, 33);
+  assert.equal(w.originalText, "NT$ 399.00");
+});
+
+test("史低 hit test uses the displayed cart price (including bundle completion price)", async (t) => {
+  const backend = new FakeSteam({ catalog: makeCatalog(), cart: [] });
+  const h = await boot({ backend });
+  t.after(() => h.close());
+
+  const low = { lowCents: 31600, nowCents: 0, cur: "TWD", at: 1 };
+  const hit = h.window.__FAC__.dealLowText({
+    priceText: "NT$ 269.00",
+    priceCents: 26900,
+    pricePrefix: "NT$ ",
+    low,
+  });
+  assert.equal(hit.text, "🔥 史低");
+  const miss = h.window.__FAC__.dealLowText({
+    priceText: "NT$ 327.00",
+    priceCents: 32700,
+    pricePrefix: "NT$ ",
+    low,
+  });
+  assert.equal(miss.text, "史低 NT$ 316.00");
+});
+
 test("not logged in: cart -> watchlist reports a clear error and changes nothing", async (t) => {
   const h = await bootCart({ cart: [], loggedIn: false });
   t.after(() => h.close());

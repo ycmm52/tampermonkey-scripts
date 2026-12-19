@@ -1,4 +1,4 @@
-# Steam 快速添加购物车 (Chr_) — 5.6 修正版
+# Steam 快速添加购物车 (Chr_) — 5.7 修正版
 
 原始腳本：GreasyFork [#432190 Fast_Add_Cart v5.0](https://greasyfork.org/zh-CN/scripts/432190-fast-add-cart)，作者 **Chr_**（AGPL-3.0）。
 本腳本在 2026-12 Steam 新版商店改版後做了最小修補，並加入 CycleNine「Steam 购物车增强」的**折扣到期時間、SteamDB 圖示連結、Steam 史低**顯示，以及 v5.3 的 **觀察清單**。
@@ -6,6 +6,14 @@
 - 安裝檔：`steam-fast-add-cart.user.js`
 - 相對原版的 diff：`patch.diff`；原版備份：`original/Fast_Add_Cart-5.0.user.js`
 - 自動化測試：repo 根目錄 `npm test`（見下方「自動化測試」）
+
+## v5.7 修正（觀察清單與史低也採用正確價格）
+
+- `getStoreItem` 在商店頁改走同源 `/um/StoreBrowse/GetItems/`（帶登入 cookie 的個人化價格）：套裝已擁有部分內容時回傳的 `purchase_options` 就是补齐价；失敗時退回 `api.steampowered.com` JSON。
+- 套裝的折扣 %／原價改用個人化的 `combined_discount_pct`／`formatted_price_before_bundle_discount`，與購物車頁顯示的「-33%／NT$ 399」一致。
+- 觀察清單在購物車頁載入時會同步價格：在購物車內的條目直接用購物車列金額；其餘條目用同源個人化 GetItems 重新取價（匯入觀察清單也一樣）。
+- 史低（IsThereAnyDeal storeLow）改以列表顯示的實際價格（含套裝补齐价）比較 `🔥 史低`。
+- 測試新增 5 項（共 39 項全過）：個人化套裝折扣／原價、觀察清單匯入／載入同步、史低比較。
 
 ## v5.6 修正（清單價格對齊購物車實際價格）
 
@@ -113,7 +121,8 @@ npm test
   - v5.4：兩頁籤只顯示各自方向按鈕、全選、勾選後「观察已选／选中 → 购物车」只搬被勾選的項目；
   - v5.5：購物車清單列順序依頁面實際列順序（DOM）排列，而非 API 順序。
   - v5.6：套裝購物車補齊價與商店整套標價不同時，清單顯示購物車實際價格，且不套用整套折扣／原價。
-- 目前 34 項測試全數通過（`node --test tests/*.test.mjs`）。
+  - v5.7：同源個人化 GetItems（套裝补齐价、combined 折扣）；觀察清單載入／匯入同步正確價格；史低改用實際價格比較。
+- 目前 39 項測試全數通過（`node --test tests/*.test.mjs`）。
 
 ## 安裝
 
@@ -121,7 +130,7 @@ npm test
 2. 用 Chrome 開 `steam-fast-add-cart.user.js`，Tampermonkey 會跳安裝/更新頁，按「安裝」。
 3. 重新整理 `https://store.steampowered.com/cart/`。
 
-版本為 5.6、namespace 為 `https://blog.chrxw.com/fac-patch`、已移除 GreasyFork 的 updateURL，不會被上游 5.0 蓋回去。
+版本為 5.7、namespace 為 `https://blog.chrxw.com/fac-patch`、已移除 GreasyFork 的 updateURL，不會被上游 5.0 蓋回去。
 
 ## 致謝與授權
 
