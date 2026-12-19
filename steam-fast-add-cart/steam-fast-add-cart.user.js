@@ -4,7 +4,7 @@
 // @namespace       https://blog.chrxw.com/fac-patch
 // @supportURL      https://blog.chrxw.com/scripts.html
 // @contributionURL https://afdian.com/@chr233
-// @version         5.5
+// @version         5.6
 // @description:zh-CN  超级方便的添加购物车体验, 不用跳转商店页, 附带导入导出购物车与观察清单功能. 已适配 2026-12 新版 Steam 商店. 附购物车折扣到期时间、SteamDB 链接与 Steam 史低显示.
 // @description     Add to cart without redirect to cart page, also provide import/export cart and watchlist features. Patched for the 2026-12 Steam store update. Shows discount expiry, SteamDB links and Steam all-time low for cart items.
 // @author          Chr_
@@ -2955,13 +2955,28 @@
                 const t = Number(d.discount_end_date) || 0;
                 if (t > endTs) endTs = t;
             }
-            const pct = Number(opt.discount_pct) || 0;
+            // 购物车行上的 price_when_added 才是购物车页实际显示的金额：套装（bundle）
+            // 若已拥有其中部分内容，购物车价是补齐价，GetItems 的标价仍是整套价。
+            const optPriceText = String(opt.formatted_final_price || "").trim();
+            const optCents = Number(opt.final_price_in_cents) || 0;
+            const optPrefixMatch = optPriceText.match(/^[^\d\-.,]+/);
+            const optPrefix = optPrefixMatch ? optPrefixMatch[0] : "";
+            const cartCents =
+                it.amount != null && Number.isFinite(Number(it.amount)) ? Number(it.amount) : null;
+            const cartText = String(it.priceFormatted || "").trim();
+            const hasCartPrice = cartCents != null || cartText !== "";
+            const priceCents = hasCartPrice && cartCents != null ? cartCents : optCents;
             const priceText =
-                opt.formatted_final_price ||
-                (it.amount != null ? (Number(it.amount) / 100).toFixed(2) : "");
+                cartText ||
+                (hasCartPrice && cartCents != null
+                    ? optPrefix + (cartCents / 100).toFixed(2)
+                    : optPriceText);
+            // 购物车价与 GetItems 标价不同时（已拥有部分套装的补齐价），GetItems 的折扣与
+            // 原价描述的是整套价，不能再套到实际购物车价上。
+            const priceDiffers = hasCartPrice && optCents > 0 && priceCents !== optCents;
+            const pct = priceDiffers ? 0 : Number(opt.discount_pct) || 0;
             const pm = String(priceText).match(/^[^\d\-.,]+/);
             const pricePrefix = pm ? pm[0] : "";
-            const priceCents = Number(opt.final_price_in_cents) || (it.amount != null ? Number(it.amount) : 0);
             const included =
                 si && Array.isArray(si.included_appids)
                     ? si.included_appids.map(String)
@@ -2981,9 +2996,10 @@
                 pct,
                 endTs,
                 priceCents,
+                catalogPriceCents: optCents,
                 priceText,
                 pricePrefix,
-                originalText: opt.formatted_original_price || "",
+                originalText: priceDiffers ? "" : opt.formatted_original_price || "",
                 low: null,
             });
         }
@@ -3183,7 +3199,9 @@
         if (!d.low) return { text: "史低查询中…", cls: "fac_low fac_low--pending", title: "Steam 史低查询中 (IsThereAnyDeal)" };
         if (d.low.none) return null;
         const lowText = fmtCents(d.low.lowCents, d);
-        const hit = d.priceCents > 0 && d.low.lowCents > 0 && d.priceCents <= d.low.lowCents;
+        // 史低是商店标价（整套）的历史低点；购物车补齐价（已拥有部分套装）不能直接跟它比。
+        const cmpCents = d.catalogPriceCents != null ? d.catalogPriceCents : d.priceCents;
+        const hit = cmpCents > 0 && d.low.lowCents > 0 && cmpCents <= d.low.lowCents;
         if (hit) {
             return {
                 text: "🔥 史低",

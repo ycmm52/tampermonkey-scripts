@@ -385,6 +385,62 @@ test("UI: cart list order follows the visible cart row order (not API order)", a
   );
 });
 
+test("cart list price follows the actual cart line amount for bundles with owned items", async (t) => {
+  const catalog = makeCatalog();
+  catalog["bundle:78600"] = {
+    item_type: 2,
+    id: 78600,
+    name: "Death's Door x Rubinite",
+    store_url_path: "bundle/78600",
+    included_appids: ["894020", "1845250"],
+    purchase_options: [
+      {
+        bundleid: 78600,
+        discount_pct: 50,
+        formatted_final_price: "NT$ 327.00",
+        formatted_original_price: "NT$ 654.00",
+        final_price_in_cents: 32700,
+        active_discounts: [{ discount_end_date: 4102444800 }],
+      },
+    ],
+  };
+  const backend = new FakeSteam({
+    catalog,
+    cart: [
+      { id: "2001", bundleid: 78600, amount: 26900, priceFormatted: "NT$ 269.00" },
+      { id: "2002", packageid: 440408, amount: 116300, priceFormatted: "NT$ 1,163.00" },
+    ],
+  });
+  const h = await boot({ backend });
+  t.after(() => h.close());
+  await h.waitFor(() => h.document.querySelectorAll(".fac_deal").length === 2);
+
+  const bundleRow = h.document.querySelector('.fac_deal[data-key="bundle/78600"]');
+  assert.equal(bundleRow.querySelector(".fac_deal-price").textContent, "NT$ 269.00");
+  assert.equal(
+    bundleRow.querySelector(".fac_deal-disc"),
+    null,
+    "store discount % describes the full bundle, not the personalized cart price"
+  );
+  assert.equal(
+    bundleRow.querySelector(".fac_deal-orig"),
+    null,
+    "store original price describes the full bundle, not the personalized cart price"
+  );
+
+  const subRow = h.document.querySelector('.fac_deal[data-key="sub/440408"]');
+  assert.equal(subRow.querySelector(".fac_deal-price").textContent, "NT$ 1,163.00");
+  assert.equal(subRow.querySelector(".fac_deal-disc").textContent, "-35%");
+  assert.equal(subRow.querySelector(".fac_deal-orig").textContent, "NT$ 1,790.00");
+
+  // moving the bundle to the watchlist keeps the actual cart price
+  const res = await h.window.__FAC__.moveCartToWatchlist(["bundle/78600"], { reload: false });
+  assert.deepEqual(res.moved, ["bundle/78600"]);
+  const w = watchItems(h)[0];
+  assert.equal(w.priceText, "NT$ 269.00");
+  assert.equal(w.priceCents, 26900);
+});
+
 test("not logged in: cart -> watchlist reports a clear error and changes nothing", async (t) => {
   const h = await bootCart({ cart: [], loggedIn: false });
   t.after(() => h.close());
