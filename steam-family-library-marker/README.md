@@ -1,0 +1,50 @@
+# Steam 家庭库已有游戏标记 (Cliencer Goge) — 1.33 修正版
+
+原始腳本：GreasyFork [#491817 Steam 家庭库已有游戏标记](https://greasyfork.org/zh-CN/scripts/491817-steam-%E5%AE%B6%E5%BA%AD%E5%BA%93%E5%B7%B2%E6%9C%89%E6%B8%B8%E6%88%8F%E6%A0%87%E8%AE%B0) v1.32（最後更新 2025-10-28），作者 **Cliencer Goge**，GPLv3。
+2026-11/12 Steam 商店更新（移除 `webapi_token`、逐步換成 React 頁面）後失效；本版只重接資料層與被移除的頁面 API，原功能與 UI 保留。
+
+- 安裝檔：`steam-family-library-marker.user.js`
+- 相對原版的 diff：`patch.diff`；原版備份：`original/Steam-Family-Library-Marker-1.32.user.js`
+
+## 為什麼壞
+
+1. **webapi_token 被移除**（2026-11-30 ~ 12-02 官方更新）：`application_config` 的 `data-store_user_config` 不再有 `webapi_token`，`access_token` 變成 undefined。舊 `api.steampowered.com/IFamilyGroupsService/GetFamilyGroupForUser|GetSharedLibraryApps` 與 `IPlayerService/GetPlayerLinkDetails` 現在全部 401 Unauthorized。
+2. **新式 React 頁面沒有舊全域**：目前 `/wishlist/`、`/cart/` 已是新版，沒有 `g_AccountID`、`g_ServerTime`、`application_config`、`ShowConfirmDialog`/`ShowAlertDialog`/`ShowBlockingWaitDialog`；原腳本第 56 行直接 `ReferenceError: g_AccountID is not defined`，整支腳本中止。舊願望單 DOM（`#wishlist_ctn`、`.wishlist_row`）在新版也不存在。
+3. **舊頁 markup 也變了**：搜尋頁每列不再有 `[style*="clear: left;"]` 的清除節點，原 `addflag()` 在那裡 `.nextSibling` 取 null 崩潰，第一次標記家庭遊戲的搜尋列就拋錯，後續註冊中斷。
+
+## 1.33 修了什麼
+
+- **資料層改走商店同源 `/um/` protobuf 閘道**（cookie 認證、免 token）：
+  - `GET /um/FamilyGroups/GetFamilyGroupForUser/?input_protobuf_encoded=…`
+  - `GET /um/FamilyGroups/GetSharedLibraryApps/?input_protobuf_encoded=…`
+  - `GET /um/Player/GetPlayerLinkDetails/?input_protobuf_encoded=…`
+  - 內建小型 protobuf 編解碼器（無外部依賴）；`exclude_reason == 0` 才收、`owner_steamids` 轉字串、保留 `name`/`time`/`icon_hash`；`lastupDateTime` 用 `g_ServerTime` 或 `Date.now()`。
+  - 實測編碼注意：`GetSharedLibraryApps.family_groupid` 必須 fixed64（送 varint 會回 `X-eresult: 2`）、`GetFamilyGroupForUser.steamid` 與 `GetPlayerLinkDetails.steamids` 用 varint；閘道會在未登入/過期時回 `X-eresult: 8` 或 HTML，腳本會顯示可讀錯誤。
+- **認證/啟動 fallback**：舊頁讀 `#application_config` 的 `data-userinfo`；新 React 頁從 `window.SSR.loaderData` / `renderContext` 遞迴找 `steamid` 並反推 `accountid`；最後才退回 `g_AccountID`。`g_ServerTime` 不存在時用本機時間。
+- **自製深色對話框**：取代 Steam 舊全域 `ShowConfirmDialog`、`ShowAlertDialog`、`ShowBlockingWaitDialog`，支援 `.done/.fail/.Dismiss()` 介面；設定面板的 Chart.js 圖表、掃描確認/轉圈/完成提示都照常。掃描失敗會先關轉圈再顯示錯誤（不再卡死）。
+- **新版 React 願望單標記**：用 `data-rfd-drag-handle-draggable-id="WishlistItem-<appid>-<n>"` 定位列，在標題 `<a>` 後注入綠色「在家庭库中」徽章（`.fac_family_flag`、#06cfbe）；`MutationObserver` + 1.5 秒 timer 重貼，虛擬列表捲動後新列也會補。頁首「我的家庭库」按鈕若被 React 重繪移除，0.6 秒內補回。
+- **舊頁標記**：首頁、搜尋、舊願望單、分類、詳情頁 banner、SteamDB tooltip / keylol 連結全部保留；`addflag()` 插入位置若找不到舊的清除節點就退回 `appendChild`（修正搜尋頁崩潰）。
+- **修掉原版潛在 bug**：`start()` 內用到 `isdialog` 卻沒傳入（掃描成功後可能不關轉圈/不跳完成提示）→ 改成 `start(isdialog)`。
+- `@version` 1.32 → 1.33，移除 `@downloadURL`/`@updateURL`。**`@namespace` 保留原值** `http://tampermonkey.net/`，所以 Tampermonkey 會把 1.33 當原腳本更新（同一條目覆蓋），不會多出第二份。
+
+## 驗證（ego-lite，已登入真實帳號，store.steampowered.com）
+
+- **完整掃描流程**（權限提示 → 確認 → 轉圈 → 完成）：家庭名稱「自用」、6 位成員（名字由 `GetPlayerLinkDetails` 取得）、**15430** 個共享遊戲（`exclude_reason == 0`）；saves 序列化 2,508,139 bytes；`lastupDateTime` 更新；完成框顯示「已将15430个家庭库游戏记录到本地缓存。」；Console 無錯。
+- **設定對話框**（舊首頁與新版願望單都測）：Chart.js canvas 586×293 非零、6 組資料、標籤 `avgn / ycmm / Foer123 / 貢啊丸 / ZeroIsaacSama / Solitude`；「查看最近購買的遊戲」「現在掃描家庭庫」「清空庫記錄」按鈕都在。
+- **新版願望單**：可見 14 列中 8 列屬於家庭庫 → 8 枚綠色徽章（#06cfbe，67×18），貼在標題旁不破版；頁首「我的家庭库 15430」正常。
+- **舊搜尋頁**：49 列不再拋錯，家庭遊戲（艾爾登法環、黑夜君臨、黃金樹幽影、Morbid 等）有標記。
+- **舊詳情頁** `/app/1245620/`：出現「在家庭库中」與 banner「您的 Steam 家庭库中已有《艾尔登法环》」、「查看贡献者」按鈕。
+- **新 `/cart/` 頁**：無錯、頁首按鈕正常。
+
+**未驗證 / 限制**：此帳號目前的首頁、搜尋、詳情頁仍是舊商店版，所以新版 React 的首頁/搜尋/詳情頁標記選擇器（若之後全面改版）還沒對應；本次只適配了已是新版的願望單（以及不會崩潰的購物車/其他頁）。舊版願望單（`#wishlist_ctn`）因帳號已切新版而沒實測，但邏輯保留。
+
+## 安裝
+
+1. Tampermonkey 若已安裝舊「Steam 家庭库已有游戏标记」，直接開本資料夾的 `.user.js` 按「更新/重新安裝」覆蓋（同 `@name` + `@namespace`）；若怕混淆，先停用舊項目。
+2. 開 `https://store.steampowered.com/?cc=tw` 右上應出現「我的家庭库 <數字>」。
+3. 願望單（新版）與首頁/搜尋/詳情頁（舊版）都應顯示標記。
+
+## 授權與致謝
+
+- 原作：Cliencer Goge（GPLv3）；內嵌 Chart.js 4.4.2（MIT）。
+- 1.33 修補：Hermes Agent。
