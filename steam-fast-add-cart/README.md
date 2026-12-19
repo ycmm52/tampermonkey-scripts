@@ -1,4 +1,4 @@
-# Steam 快速添加购物车 (Chr_) — 5.4 修正版
+# Steam 快速添加购物车 (Chr_) — 5.5 修正版
 
 原始腳本：GreasyFork [#432190 Fast_Add_Cart v5.0](https://greasyfork.org/zh-CN/scripts/432190-fast-add-cart)，作者 **Chr_**（AGPL-3.0）。
 本腳本在 2026-12 Steam 新版商店改版後做了最小修補，並加入 CycleNine「Steam 购物车增强」的**折扣到期時間、SteamDB 圖示連結、Steam 史低**顯示，以及 v5.3 的 **觀察清單**。
@@ -6,6 +6,13 @@
 - 安裝檔：`steam-fast-add-cart.user.js`
 - 相對原版的 diff：`patch.diff`；原版備份：`original/Fast_Add_Cart-5.0.user.js`
 - 自動化測試：repo 根目錄 `npm test`（見下方「自動化測試」）
+
+## v5.5 修正（購物車清單順序與頁面對齊）
+
+- 購物車清單現在依照**購物車頁面上實際顯示的列順序**排列：用每列的 `/sub/`、`/bundle/`、`/app/` 連結對回商品，而不是直接用 `GetCart` 回傳的 line_items 順序。
+- 頁面 React 重繪、延遲載入或搬移後列順序改變時，1.5 秒巡檢會比對並自動重排清單列。
+- 頁面上沒有可對應的可見列時（例如空的 jsdom 測試頁），退回 `GetCart` 的原始順序；對不出的項目接在後面。
+- 測試新增：DOM 顯示 bundle 在前、API 回傳 sub 在前 → 面板清單必須是 DOM 順序；目前 26 項測試全過。
 
 ## v5.4 介面更新（購物車頁籤改成清單、可多選搬移）
 
@@ -95,8 +102,9 @@ npm test
   - 全部搬移、清單 → 購物車批次加購、加購未生效時保留清單並記 `lastError`、已在購物車直接移出清單；
   - `app/730` 匯入 → 用 `best_purchase_option` 解析為 `sub/555` 再加購；
   - 文字框匯入/匯出、重複與無效行、刪除；優惠列「☆ 观察」、列內「☆ 观察」、頁籤按鈕的 UI 事件；
-  - v5.4：兩頁籤只顯示各自方向按鈕、全選、勾選後「观察已选／选中 → 购物车」只搬被勾選的項目。
-- 目前 25 項測試全數通過（`node --test tests/*.test.mjs`）。
+  - v5.4：兩頁籤只顯示各自方向按鈕、全選、勾選後「观察已选／选中 → 购物车」只搬被勾選的項目；
+  - v5.5：購物車清單列順序依頁面實際列順序（DOM）排列，而非 API 順序。
+- 目前 26 項測試全數通過（`node --test tests/*.test.mjs`）。
 
 ## 安裝
 
@@ -104,7 +112,7 @@ npm test
 2. 用 Chrome 開 `steam-fast-add-cart.user.js`，Tampermonkey 會跳安裝/更新頁，按「安裝」。
 3. 重新整理 `https://store.steampowered.com/cart/`。
 
-版本為 5.4、namespace 為 `https://blog.chrxw.com/fac-patch`、已移除 GreasyFork 的 updateURL，不會被上游 5.0 蓋回去。
+版本為 5.5、namespace 為 `https://blog.chrxw.com/fac-patch`、已移除 GreasyFork 的 updateURL，不會被上游 5.0 蓋回去。
 
 ## 致謝與授權
 

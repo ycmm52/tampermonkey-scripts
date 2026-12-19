@@ -4,7 +4,7 @@
 // @namespace       https://blog.chrxw.com/fac-patch
 // @supportURL      https://blog.chrxw.com/scripts.html
 // @contributionURL https://afdian.com/@chr233
-// @version         5.4
+// @version         5.5
 // @description:zh-CN  超级方便的添加购物车体验, 不用跳转商店页, 附带导入导出购物车与观察清单功能. 已适配 2026-12 新版 Steam 商店. 附购物车折扣到期时间、SteamDB 链接与 Steam 史低显示.
 // @description     Add to cart without redirect to cart page, also provide import/export cart and watchlist features. Patched for the 2026-12 Steam store update. Shows discount expiry, SteamDB links and Steam all-time low for cart items.
 // @author          Chr_
@@ -1174,6 +1174,9 @@
         setInterval(() => {
             if (!fastAddCartPanel.isConnected || !dealState.deals.length) return;
             applyRowMarks();
+            // 购物车页面重排/加载完成后, 同步我们清单列的显示顺序
+            const domOrder = cartDomOrderKeys(dealState.deals);
+            if (domOrder.join("|") !== (G_Objs.cartOrder || "")) renderDeals();
             const dbox = document.querySelector(".fac_cart-list");
             if (dbox && !dbox.firstChild) renderDeals();
             for (const b of document.querySelectorAll(".fac_cart-list .fac_badge[data-end-ts], .fac_watch-list .fac_badge[data-end-ts]")) {
@@ -3226,11 +3229,41 @@
         if (allBtn) allBtn.disabled = keys.length === 0 || dealState.loading;
     }
 
+    // 把 API 的 line_items 对到购物车页面上实际显示的列顺序; 认不出的行留在后面按原顺序.
+    function cartDomOrderKeys(deals) {
+        if (!deals || !deals.length) return [];
+        let rows = [];
+        try {
+            rows = findCartRows();
+        } catch (e) {
+            return [];
+        }
+        const out = [];
+        for (const row of rows) {
+            const d = rowDeal(row, deals);
+            if (d && out.indexOf(d.key) === -1) out.push(d.key);
+        }
+        return out;
+    }
+
+    function orderedDealsByDom() {
+        const deals = dealState.deals || [];
+        const order = cartDomOrderKeys(deals);
+        if (!order.length) return deals;
+        const idx = new Map(order.map((k, i) => [k, i]));
+        return deals
+            .map((d, i) => ({ d: d, i: i, o: idx.has(d.key) ? idx.get(d.key) : Number.MAX_SAFE_INTEGER }))
+            .sort((a, b) => (a.o - b.o) || (a.i - b.i))
+            .map((x) => x.d);
+    }
+
     function renderDeals() {
         const box = document.querySelector(".fac_cart-list");
         updateCartSelectUI();
         if (!box) return;
         while (box.firstChild) box.removeChild(box.firstChild);
+        const domOrder = cartDomOrderKeys(dealState.deals || []);
+        G_Objs.cartOrder = domOrder.join("|");
 
         if (dealState.error) {
             const err = document.createElement("div");
@@ -3253,7 +3286,7 @@
             box.appendChild(empty);
             return;
         }
-        for (const d of dealState.deals) {
+        for (const d of orderedDealsByDom()) {
             const row = document.createElement("div");
             row.className = "fac_item fac_deal";
             row.dataset.key = d.key;

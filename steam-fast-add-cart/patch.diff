@@ -1,5 +1,5 @@
 --- a/Fast_Add_Cart.user.js (v5.0)
-+++ b/steam-fast-add-cart.user.js (v5.4)
++++ b/steam-fast-add-cart.user.js (v5.5)
 @@ -1,12 +1,12 @@
  // ==UserScript==
 -// @name:zh-CN      Steam快速添加购物车
@@ -13,7 +13,7 @@
 -// @version         5.0
 -// @description:zh-CN  超级方便的添加购物车体验, 不用跳转商店页, 附带导入导出购物车功能.
 -// @description     Add to cart without redirect to cart page, also provide import/export cart feature.
-+// @version         5.4
++// @version         5.5
 +// @description:zh-CN  超级方便的添加购物车体验, 不用跳转商店页, 附带导入导出购物车与观察清单功能. 已适配 2026-12 新版 Steam 商店. 附购物车折扣到期时间、SteamDB 链接与 Steam 史低显示.
 +// @description     Add to cart without redirect to cart page, also provide import/export cart and watchlist features. Patched for the 2026-12 Steam store update. Shows discount expiry, SteamDB links and Steam all-time low for cart items.
  // @author          Chr_
@@ -500,7 +500,7 @@
                          });
                  }
              });
-@@ -583,29 +936,256 @@
+@@ -583,29 +936,259 @@
          const fastAddCartPanel = document.createElement("div");
          fastAddCartPanel.className = "fac_panel";
  
@@ -755,6 +755,9 @@
 +        setInterval(() => {
 +            if (!fastAddCartPanel.isConnected || !dealState.deals.length) return;
 +            applyRowMarks();
++            // 购物车页面重排/加载完成后, 同步我们清单列的显示顺序
++            const domOrder = cartDomOrderKeys(dealState.deals);
++            if (domOrder.join("|") !== (G_Objs.cartOrder || "")) renderDeals();
 +            const dbox = document.querySelector(".fac_cart-list");
 +            if (dbox && !dbox.firstChild) renderDeals();
 +            for (const b of document.querySelectorAll(".fac_cart-list .fac_badge[data-end-ts], .fac_watch-list .fac_badge[data-end-ts]")) {
@@ -770,7 +773,7 @@
      }
  
      // getStoreItem([730], null, null).then((data) => console.log(data)).catch(err => console.error(err))
-@@ -624,11 +1204,7 @@
+@@ -624,11 +1207,7 @@
          const regShort = new RegExp(/^([\s]*|)(\d+)/);
  
          return new Promise(async (resolve, reject) => {
@@ -783,7 +786,7 @@
  
              const timer = setInterval(async () => {
                  let txt = document.getElementById("fac_diag");
-@@ -808,43 +1384,67 @@
+@@ -808,43 +1387,67 @@
  
                              txt.textContent = "3/4 解析游戏信息成功";
  
@@ -865,7 +868,7 @@
  
              const timer = setInterval(async () => {
                  let txt = document.getElementById("fac_diag");
-@@ -853,23 +1453,16 @@
+@@ -853,23 +1456,16 @@
  
                      const result = [];
  
@@ -894,7 +897,7 @@
                          }
  
                          const count = subIds.length + bundleIds.length;
-@@ -880,65 +1473,74 @@
+@@ -880,65 +1476,74 @@
                              const store_items = await getStoreItem(null, subIds, bundleIds);
                              txt.textContent = "2/4 读取游戏信息成功";
  
@@ -995,7 +998,7 @@
                          resolve(result.join("\n"));
                      }
                  }
-@@ -951,11 +1553,7 @@
+@@ -951,11 +1556,7 @@
          const setGiftInfo = await inputGiftee(setToGift);
  
          return new Promise(async (resolve, reject) => {
@@ -1008,7 +1011,7 @@
  
              const timer = setInterval(async () => {
                  let txt = document.getElementById("fac_diag");
-@@ -1026,17 +1624,24 @@
+@@ -1026,17 +1627,24 @@
  
                              txt.textContent = "3/3 批量修改购物车成功";
  
@@ -1036,7 +1039,7 @@
                          resolve();
                      }
                  }
-@@ -1147,7 +1752,8 @@
+@@ -1147,7 +1755,8 @@
  
      // 获取游戏详情
      function getStoreItem(appIds = null, subIds = null, bundleIds = null) {
@@ -1046,7 +1049,7 @@
              const ids = [];
              if (appIds) {
                  for (let x of appIds) {
-@@ -1167,6 +1773,7 @@
+@@ -1167,6 +1776,7 @@
  
              if (ids.length === 0) {
                  reject([false, "未提供有效ID"]);
@@ -1054,7 +1057,7 @@
              }
  
              const payload = {
-@@ -1177,6 +1784,7 @@
+@@ -1177,6 +1787,7 @@
                      steam_realm: "1",
                  },
                  data_request: {
@@ -1062,7 +1065,7 @@
                      include_all_purchase_options: true,
                  },
              };
-@@ -1203,174 +1811,1745 @@
+@@ -1203,174 +1814,1775 @@
          });
      }
  
@@ -1126,11 +1129,6 @@
 -                for (let x of subIds) {
 -                    items.push({ packageid: x });
 -                }
--            }
--            if (bundleIds) {
--                for (let x of bundleIds) {
--                    items.push({ bundleid: x });
--                }
 +    function toBase64(bytes) {
 +        let bin = "";
 +        for (const b of bytes) bin += String.fromCharCode(b);
@@ -1150,8 +1148,10 @@
 +                if (!(b & 0x80)) break;
 +                shift += 7n;
              }
--            if (items.length === 0) {
--                reject([false, "未提供有效ID"]);
+-            if (bundleIds) {
+-                for (let x of bundleIds) {
+-                    items.push({ bundleid: x });
+-                }
 +            return r;
 +        };
 +        while (p < buf.length) {
@@ -1171,6 +1171,9 @@
 +            } else {
 +                break;
              }
+-            if (items.length === 0) {
+-                reject([false, "未提供有效ID"]);
+-            }
 +        }
 +        return out;
 +    }
@@ -1257,7 +1260,12 @@
 +                eresult: r.headers.get("x-eresult"),
              };
 -            const json = JSON.stringify(payload);
--
++        } catch (e) {
++            console.error("[FAC] um 请求失败", method, e);
++            return { status: 0, buf: new Uint8Array(), eresult: null };
++        }
++    }
+ 
 -            fetch(
 -                `https://api.steampowered.com/IAccountCartService/AddItemsToCart/v1/?access_token=${accessToken}`,
 -                {
@@ -1282,22 +1290,6 @@
 -                    reject(err);
 -                });
 -        });
-+        } catch (e) {
-+            console.error("[FAC] um 请求失败", method, e);
-+            return { status: 0, buf: new Uint8Array(), eresult: null };
-+        }
-     }
- 
--    //编辑购物车
--    function editAccountCart(itemId, isGift, isPrivate, giftInfo = null) {
--        return new Promise((resolve, reject) => {
--            const payload = {
--                line_item_id: itemId,
--                user_country: userCountry,
--                gift_info: giftInfo,
--                flags: {
--                    is_gift: isGift,
--                    is_private: isPrivate,
 +    // 读取购物车 -> [{ id, packageid, bundleid, amount, priceFormatted, isGift, isPrivate, giftee }]
 +    // 返回 null 表示读取失败 (多为登录会话失效)
 +    async function getCartRaw() {
@@ -1331,8 +1323,18 @@
 +            });
 +        }
 +        return items;
-+    }
-+
+     }
+ 
+-    //编辑购物车
+-    function editAccountCart(itemId, isGift, isPrivate, giftInfo = null) {
+-        return new Promise((resolve, reject) => {
+-            const payload = {
+-                line_item_id: itemId,
+-                user_country: userCountry,
+-                gift_info: giftInfo,
+-                flags: {
+-                    is_gift: isGift,
+-                    is_private: isPrivate,
 +    // 国家码兜底: 部分入口读不到 Config 时, 拉一次购物车页 SSR 解析
 +    async function ensureCountry() {
 +        if (userCountry) return userCountry;
@@ -2625,11 +2627,41 @@
 +        if (allBtn) allBtn.disabled = keys.length === 0 || dealState.loading;
 +    }
 +
++    // 把 API 的 line_items 对到购物车页面上实际显示的列顺序; 认不出的行留在后面按原顺序.
++    function cartDomOrderKeys(deals) {
++        if (!deals || !deals.length) return [];
++        let rows = [];
++        try {
++            rows = findCartRows();
++        } catch (e) {
++            return [];
++        }
++        const out = [];
++        for (const row of rows) {
++            const d = rowDeal(row, deals);
++            if (d && out.indexOf(d.key) === -1) out.push(d.key);
++        }
++        return out;
++    }
++
++    function orderedDealsByDom() {
++        const deals = dealState.deals || [];
++        const order = cartDomOrderKeys(deals);
++        if (!order.length) return deals;
++        const idx = new Map(order.map((k, i) => [k, i]));
++        return deals
++            .map((d, i) => ({ d: d, i: i, o: idx.has(d.key) ? idx.get(d.key) : Number.MAX_SAFE_INTEGER }))
++            .sort((a, b) => (a.o - b.o) || (a.i - b.i))
++            .map((x) => x.d);
++    }
++
 +    function renderDeals() {
 +        const box = document.querySelector(".fac_cart-list");
 +        updateCartSelectUI();
 +        if (!box) return;
 +        while (box.firstChild) box.removeChild(box.firstChild);
++        const domOrder = cartDomOrderKeys(dealState.deals || []);
++        G_Objs.cartOrder = domOrder.join("|");
 +
 +        if (dealState.error) {
 +            const err = document.createElement("div");
@@ -2652,7 +2684,7 @@
 +            box.appendChild(empty);
 +            return;
 +        }
-+        for (const d of dealState.deals) {
++        for (const d of orderedDealsByDom()) {
 +            const row = document.createElement("div");
 +            row.className = "fac_item fac_deal";
 +            row.dataset.key = d.key;
@@ -2952,7 +2984,7 @@
          });
      }
  
-@@ -1396,6 +3575,39 @@
+@@ -1396,6 +3608,39 @@
              confirmButtonText: t("ok"),
          });
      }
@@ -2992,7 +3024,7 @@
  })();
  
  GM_addStyle(`
-@@ -1461,4 +3673,84 @@
+@@ -1461,4 +3706,84 @@
    border: gray;
    border-radius: 5px;
  }

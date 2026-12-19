@@ -363,6 +363,28 @@ test("UI: in-row ☆ Watch button (cart DOM row) is attached and moves the match
   assert.equal(h.reloads, 1);
 });
 
+test("UI: cart list order follows the visible cart row order (not API order)", async (t) => {
+  const rowsHtml = `
+    <div class="cart_row">
+      <div class="row_title">黑神话：悟空 套装</div>
+      <a href="https://store.steampowered.com/bundle/847489/">bundle link</a>
+      <button type="button">移除</button>
+    </div>
+    <div class="cart_row">
+      <div class="row_title">艾尔登法环</div>
+      <a href="https://store.steampowered.com/sub/440408/">sub link</a>
+      <button type="button">移除</button>
+    </div>`;
+  const h = await bootCart({ rowsHtml });
+  t.after(() => h.close());
+  await h.waitFor(() => [...h.document.querySelectorAll(".fac_deal")].map((x) => x.dataset.key).join(",") === "bundle/847489,sub/440408", { timeout: 4000 });
+  assert.deepEqual(
+    [...h.document.querySelectorAll(".fac_deal")].map((x) => x.dataset.key),
+    ["bundle/847489", "sub/440408"],
+    "DOM shows bundle first, so the panel list must show bundle first even though GetCart returned sub first"
+  );
+});
+
 test("not logged in: cart -> watchlist reports a clear error and changes nothing", async (t) => {
   const h = await bootCart({ cart: [], loggedIn: false });
   t.after(() => h.close());
