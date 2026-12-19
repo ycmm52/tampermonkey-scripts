@@ -1,5 +1,5 @@
 --- a/Fast_Add_Cart.user.js (v5.0)
-+++ b/steam-fast-add-cart.user.js (v5.2)
++++ b/steam-fast-add-cart.user.js (v5.3)
 @@ -1,12 +1,12 @@
  // ==UserScript==
 -// @name:zh-CN      Steam快速添加购物车
@@ -13,9 +13,9 @@
 -// @version         5.0
 -// @description:zh-CN  超级方便的添加购物车体验, 不用跳转商店页, 附带导入导出购物车功能.
 -// @description     Add to cart without redirect to cart page, also provide import/export cart feature.
-+// @version         5.2
-+// @description:zh-CN  超级方便的添加购物车体验, 不用跳转商店页, 附带导入导出购物车功能. 已适配 2026-12 新版 Steam 商店. 附购物车折扣到期时间、SteamDB 链接与 Steam 史低显示.
-+// @description     Add to cart without redirect to cart page, also provide import/export cart feature. Patched for the 2026-12 Steam store update. Shows discount expiry, SteamDB links and Steam all-time low for cart items.
++// @version         5.3
++// @description:zh-CN  超级方便的添加购物车体验, 不用跳转商店页, 附带导入导出购物车与观察清单功能. 已适配 2026-12 新版 Steam 商店. 附购物车折扣到期时间、SteamDB 链接与 Steam 史低显示.
++// @description     Add to cart without redirect to cart page, also provide import/export cart and watchlist features. Patched for the 2026-12 Steam store update. Shows discount expiry, SteamDB links and Steam all-time low for cart items.
  // @author          Chr_
  // @match           https://store.steampowered.com/*
  // @match           https://steamcommunity.com/*
@@ -33,7 +33,67 @@
  // ==/UserScript==
  
  (async () => {
-@@ -251,36 +253,84 @@
+@@ -93,7 +95,28 @@
+             notOnSale: "尚未打折, 跳过",
+             showUserCountry: "显示账号区域",
+             yes: "是",
+-            skipGiftee: "暂不设置送礼对象"
++            skipGiftee: "暂不设置送礼对象",
++            watchTab: "观察清单",
++            watchAdd: "☆ 观察",
++            watchAddTitle: "从购物车移入观察清单",
++            watchToCart: "→ 购物车",
++            watchToCartTitle: "加入购物车并从观察清单移除",
++            watchAllToCart: "全部 → 购物车",
++            watchAllFromCart: "购物车全部 → 观察清单",
++            watchExport: "导出",
++            watchImport: "导入",
++            watchClear: "清空",
++            watchEmpty: "观察清单是空的。在购物车商品旁点「☆ 观察」，或把购物车全部移入。",
++            watchNeedLogin: "无法读取账号购物车（可能未登录或会话已失效），请登录后刷新页面。",
++            watchImportDone: "导入观察清单",
++            watchMovedTitle: "已移入观察清单",
++            watchRestoredTitle: "已加入购物车",
++            watchToCartFailed: "加入购物车失败（购买项可能已失效）",
++            watchNoOption: "找不到可购买项",
++            watchNotInCart: "购物车中没有这一项",
++            watchSummary: (a, d, b) => `新增 ${a} 项` + (d ? `，已在清单/重复 ${d} 项` : "") + (b ? `，无法识别 ${b} 行` : ""),
++            watchFailures: "以下项目未处理成功：",
++            watchPlaceholder: "一行一条，支持商店链接 / steamdb 链接 / app/123 / sub/123 / bundle/123 / a/123 / s/123 / b/123 / 纯数字 AppID；# 后面可写备注。"
+         },
+         EN: {
+             langName: "English",
+@@ -163,7 +186,28 @@
+             notOnSale: "Not on sale, skip",
+             showUserCountry: "Show user country",
+             yes: "Yes",
+-            skipGiftee: "Skip giftee setting"
++            skipGiftee: "Skip giftee setting",
++            watchTab: "Watchlist",
++            watchAdd: "☆ Watch",
++            watchAddTitle: "Move from cart to watchlist",
++            watchToCart: "→ Cart",
++            watchToCartTitle: "Add to cart and remove from watchlist",
++            watchAllToCart: "All → Cart",
++            watchAllFromCart: "All cart → Watchlist",
++            watchExport: "Export",
++            watchImport: "Import",
++            watchClear: "Clear",
++            watchEmpty: "Watchlist is empty. Click ☆ Watch on a cart item, or move the whole cart in.",
++            watchNeedLogin: "Cannot read the account cart (not logged in or session expired). Please sign in and reload.",
++            watchImportDone: "Import watchlist",
++            watchMovedTitle: "Moved to watchlist",
++            watchRestoredTitle: "Added to cart",
++            watchToCartFailed: "Failed to add to cart (purchase option may be unavailable)",
++            watchNoOption: "No purchasable option found",
++            watchNotInCart: "Item is not in the cart",
++            watchSummary: (a, d, b) => `Added ${a}` + (d ? `, ${d} already present/duplicate` : "") + (b ? `, ${b} unreadable line(s)` : ""),
++            watchFailures: "The following items could not be processed:",
++            watchPlaceholder: "One entry per line. Store links / steamdb links / app/123 / sub/123 / bundle/123 / a/123 / s/123 / b/123 / bare AppID; text after # is a comment."
+         },
+     };
+ 
+@@ -251,40 +295,326 @@
          );
      }
  
@@ -43,7 +103,10 @@
      let languageCode = null;
  
 -    //获取商店语言和区域
--
++    // 获取商店语言和区域 (2026-12 新版商店已移除 webapi_token, 改为同源 cookie + um 网关)
++    {
++        const uw = typeof unsafeWindow !== "undefined" ? unsafeWindow : window;
+ 
 -    const eleConfig = document.querySelector("#application_config");
 -    if (eleConfig) {
 -        const { LANGUAGE, COUNTRY, ELANGUAGE } = JSON.parse(
@@ -58,19 +121,6 @@
 -        accessToken = webapi_token;
 -    } else {
 -        const { LANGUAGE, COUNTRY, ELANGUAGE } = Config ?? {};
--
--        storeLanguage = LANGUAGE;
--        userCountry = COUNTRY;
--        languageCode = ELANGUAGE;
--
--        const loaderData = SSR?.loaderData;
--        if (loaderData && loaderData.length >= 0) {
--            accessToken = JSON.parse(loaderData[0]).strWebAPIToken;
--        }
-+    // 获取商店语言和区域 (2026-12 新版商店已移除 webapi_token, 改为同源 cookie + um 网关)
-+    {
-+        const uw = typeof unsafeWindow !== "undefined" ? unsafeWindow : window;
-+
 +        const pickCfg = (cfg) => {
 +            if (!cfg) return;
 +            if (!storeLanguage && cfg.LANGUAGE) storeLanguage = String(cfg.LANGUAGE);
@@ -79,14 +129,21 @@
 +            }
 +            if (languageCode == null && cfg.ELANGUAGE != null) languageCode = cfg.ELANGUAGE;
 +        };
-+
+ 
+-        storeLanguage = LANGUAGE;
+-        userCountry = COUNTRY;
+-        languageCode = ELANGUAGE;
+-
+-        const loaderData = SSR?.loaderData;
+-        if (loaderData && loaderData.length >= 0) {
+-            accessToken = JSON.parse(loaderData[0]).strWebAPIToken;
 +        // 1) 旧版商店页面: #application_config
 +        const eleConfig = document.querySelector("#application_config");
 +        if (eleConfig) {
 +            try {
 +                pickCfg(JSON.parse(eleConfig.getAttribute("data-config") ?? "{}"));
 +            } catch (e) {}
-+        }
+         }
 +
 +        // 2) 新版页面: 页面全局 Config / SSR.loaderData
 +        try {
@@ -144,7 +201,249 @@
      }
  
      const G_Objs = {};
-@@ -395,6 +445,8 @@
+ 
++    /* ==================== FAC_CORE_START (pure watchlist logic; tests extract this block) ==================== */
++    function watchKindOf(raw) {
++        const k = String(raw == null ? "" : raw).trim().toLowerCase();
++        if (k === "sub" || k === "package" || k === "s") return "sub";
++        if (k === "bundle" || k === "b") return "bundle";
++        if (k === "app" || k === "a") return "app";
++        return "";
++    }
++
++    function watchKeyOf(kind, id) {
++        const k = watchKindOf(kind);
++        const n = Number(id);
++        if (!k || !Number.isFinite(n) || n <= 0) return "";
++        return k + "/" + n;
++    }
++
++    function watchStoreUrl(kind, id) {
++        const k = watchKindOf(kind);
++        if (!k || !Number(id)) return "";
++        const seg = k === "sub" ? "sub" : k === "bundle" ? "bundle" : "app";
++        return "https://store.steampowered.com/" + seg + "/" + Number(id) + "/";
++    }
++
++    // One line -> { kind, id, key, name } or null. Accepts store/steamdb URLs, app/123, a/123, sub/123, s/123,
++    // bundle/123, b/123, and bare numeric AppIDs. Text after # is a comment (name before price markers).
++    function parseWatchSpec(line) {
++        const raw = String(line == null ? "" : line);
++        const hash = raw.indexOf("#");
++        const body = (hash === -1 ? raw : raw.slice(0, hash)).trim();
++        if (!body) return null;
++
++        let name = "";
++        if (hash !== -1) {
++            name = raw.slice(hash + 1).split(/💳|🔖|⏳/)[0].replace(/\s+/g, " ").trim();
++        }
++
++        let kind = "";
++        let id = 0;
++        let m = body.match(/\/(app|bundle|sub)\/(\d+)/i);
++        if (m) {
++            kind = watchKindOf(m[1]);
++            id = Number(m[2]);
++        } else if ((m = body.match(/(?:^|[^a-z0-9])(app|bundle|sub)\/(\d+)(?:[^0-9]|$)/i))) {
++            kind = watchKindOf(m[1]);
++            id = Number(m[2]);
++        } else if ((m = body.match(/(?:^|[^a-z0-9])(a|s|b)\/(\d+)(?:[^0-9]|$)/i))) {
++            kind = watchKindOf(m[1]);
++            id = Number(m[2]);
++        } else if ((m = body.match(/^\s*(\d+)(?:\s|$)/))) {
++            kind = "app";
++            id = Number(m[1]);
++        }
++        if (!kind || !Number.isFinite(id) || id <= 0) return null;
++        return { kind: kind, id: id, key: watchKeyOf(kind, id), name: name };
++    }
++
++    function normalizeWatchItem(raw) {
++        if (!raw || typeof raw !== "object") return null;
++        let kind = watchKindOf(raw.kind);
++        let id = raw.id;
++        if (!kind) {
++            if (raw.bundleid) { kind = "bundle"; id = raw.bundleid; }
++            else if (raw.packageid) { kind = "sub"; id = raw.packageid; }
++            else if (raw.appid) { kind = "app"; id = raw.appid; }
++        }
++        if (!kind) return null;
++        id = Number(id != null ? id : (kind === "bundle" ? raw.bundleid : kind === "sub" ? raw.packageid : raw.appid));
++        if (!Number.isFinite(id) || id <= 0) return null;
++
++        const num = (v) => (Number.isFinite(Number(v)) ? Number(v) : 0);
++        const str = (v) => String(v == null ? "" : v);
++        const low = raw.low && typeof raw.low === "object"
++            ? {
++                lowCents: num(raw.low.lowCents),
++                nowCents: num(raw.low.nowCents),
++                cur: str(raw.low.cur),
++                at: num(raw.low.at),
++                none: raw.low.none === true ? true : undefined,
++            }
++            : null;
++
++        return {
++            key: watchKeyOf(kind, id),
++            kind: kind,
++            id: id,
++            name: str(raw.name != null ? raw.name : (raw.displayName != null ? raw.displayName : raw.targetName)),
++            storePath: str(raw.storePath),
++            appid: raw.appid != null && kind !== "app" ? str(raw.appid) : "",
++            included: Array.isArray(raw.included) ? raw.included.map(String) : [],
++            pct: num(raw.pct),
++            endTs: num(raw.endTs),
++            priceCents: num(raw.priceCents),
++            priceText: str(raw.priceText),
++            pricePrefix: str(raw.pricePrefix),
++            originalText: str(raw.originalText),
++            low: low,
++            addedAt: num(raw.addedAt),
++            source: str(raw.source),
++            lastError: raw.lastError ? str(raw.lastError) : null,
++        };
++    }
++
++    function normalizeWatchlist(raw) {
++        let list = raw;
++        if (typeof raw === "string") {
++            try { list = JSON.parse(raw || "[]"); } catch (e) { list = []; }
++        }
++        if (list && !Array.isArray(list) && Array.isArray(list.items)) list = list.items;
++        if (!Array.isArray(list)) return [];
++        const out = [];
++        const seen = new Set();
++        for (const r of list) {
++            const it = normalizeWatchItem(r);
++            if (!it || seen.has(it.key)) continue;
++            seen.add(it.key);
++            out.push(it);
++        }
++        return out;
++    }
++
++    function watchItemFromDeal(deal, now) {
++        if (!deal || typeof deal !== "object") return null;
++        return normalizeWatchItem({
++            kind: deal.kind,
++            id: deal.id != null ? deal.id : (deal.bundleid || deal.packageid),
++            bundleid: deal.kind === "bundle" ? (deal.bundleid != null ? deal.bundleid : deal.id) : null,
++            packageid: deal.kind === "sub" ? (deal.packageid != null ? deal.packageid : deal.id) : null,
++            name: deal.name,
++            storePath: deal.storePath,
++            appid: deal.appid,
++            included: deal.included,
++            pct: deal.pct,
++            endTs: deal.endTs,
++            priceCents: deal.priceCents,
++            priceText: deal.priceText,
++            pricePrefix: deal.pricePrefix,
++            originalText: deal.originalText,
++            low: deal.low,
++            addedAt: now != null ? now : Date.now(),
++            source: "cart",
++        });
++    }
++
++    function watchItemFromSpec(spec, now) {
++        if (!spec) return null;
++        return normalizeWatchItem({
++            kind: spec.kind,
++            id: spec.id,
++            name: spec.name || "",
++            addedAt: now != null ? now : Date.now(),
++            source: spec.source || "import",
++        });
++    }
++
++    // Merge incoming records into the current list without losing existing metadata or addedAt.
++    // Returns { items, added: [keys], duplicates: [keys] }.
++    function mergeWatchItems(current, adds) {
++        const items = (current || []).slice();
++        const added = [];
++        const duplicates = [];
++        for (const add of adds || []) {
++            const norm = normalizeWatchItem(add);
++            if (!norm) continue;
++            const idx = items.findIndex((it) => it.key === norm.key);
++            if (idx === -1) {
++                items.push(norm);
++                added.push(norm.key);
++                continue;
++            }
++            const old = items[idx];
++            const merged = Object.assign({}, old, norm);
++            merged.addedAt = old.addedAt || norm.addedAt;
++            if (!norm.name) merged.name = old.name;
++            if (!norm.storePath) merged.storePath = old.storePath;
++            if (!norm.priceText) merged.priceText = old.priceText;
++            if (!norm.pct) merged.pct = old.pct;
++            if (!norm.endTs) merged.endTs = old.endTs;
++            if (!norm.low && old.low) merged.low = old.low;
++            merged.lastError = norm.lastError || old.lastError || null;
++            items[idx] = merged;
++            duplicates.push(norm.key);
++        }
++        return { items: items, added: added, duplicates: duplicates };
++    }
++
++    function parseWatchlistText(text, existing) {
++        const have = new Set((existing || []).map((it) => it.key || watchKeyOf(it.kind, it.id)));
++        const seen = new Set();
++        const adds = [];
++        let duplicates = 0;
++        let invalid = 0;
++        const lines = String(text == null ? "" : text).split(/\r?\n/);
++        for (const line of lines) {
++            if (!String(line).trim()) continue;
++            const spec = parseWatchSpec(line);
++            if (!spec) {
++                // comment-only lines are ignored; anything else is invalid input
++                if (String(line).split("#")[0].trim()) invalid++;
++                continue;
++            }
++            if (seen.has(spec.key)) { duplicates++; continue; }
++            seen.add(spec.key);
++            if (have.has(spec.key)) { duplicates++; continue; }
++            adds.push({ kind: spec.kind, id: spec.id, key: spec.key, name: spec.name });
++        }
++        return { adds: adds, duplicates: duplicates, invalid: invalid };
++    }
++
++    function formatWatchlistLine(item) {
++        const it = normalizeWatchItem(item);
++        if (!it) return "";
++        let s = it.key;
++        if (it.name) s += " #" + String(it.name).replace(/\s+/g, " ").trim();
++        if (it.priceText) s += " 💳 " + it.priceText;
++        if (it.pct) s += " 🔖 " + it.pct;
++        return s;
++    }
++
++    function formatWatchlistText(items) {
++        return (items || []).map(formatWatchlistLine).filter(Boolean).join("\n");
++    }
++
++    function watchItemDisplayName(item) {
++        return (item && (item.name || "")) || (item && item.key) || "";
++    }
++    /* ==================== FAC_CORE_END ==================== */
++
++    // 观察清单 (watchlist) 状态: 存在 GM storage, 与购物车互相搬运
++    const WATCH_KEY = "fac_watchlist";
++    const watchState = {
++        items: normalizeWatchlist(GM_getValue(WATCH_KEY, "[]")),
++    };
++    function saveWatchlist() {
++        try {
++            GM_setValue(WATCH_KEY, JSON.stringify(watchState.items));
++        } catch (e) {}
++    }
++
+     if (userCountry && showUserCountry) {
+         const area = document.querySelector("#header_wallet_ctn");
+         if (area) {
+@@ -395,6 +725,8 @@
              var data = await exportCart(chkDiscount2.checked);
  
              if (currentValue !== "") {
@@ -153,7 +452,7 @@
                  Swal.fire({
                      text: t("exportConfirm"),
                      theme: 'auto',
-@@ -431,8 +483,7 @@
+@@ -431,8 +763,7 @@
                  //         }
                  //     });
              } else {
@@ -163,7 +462,7 @@
                  fitInputBox();
              }
          });
-@@ -515,12 +566,22 @@
+@@ -515,12 +846,22 @@
              }).then(({ isConfirmed, isDenied, isDismissed }) => {
                  if (isConfirmed) {
                      deleteAccountCart()
@@ -189,29 +488,135 @@
                          });
                  }
              });
-@@ -589,6 +650,12 @@
-         fastAddCartPanel.appendChild(genBr());
-         fastAddCartPanel.appendChild(btnArea2);
+@@ -583,29 +924,175 @@
+         const fastAddCartPanel = document.createElement("div");
+         fastAddCartPanel.className = "fac_panel";
  
+-        fastAddCartPanel.appendChild(btnArea);
+-        fastAddCartPanel.appendChild(genBr());
+-        fastAddCartPanel.appendChild(inputBox);
+-        fastAddCartPanel.appendChild(genBr());
+-        fastAddCartPanel.appendChild(btnArea2);
++        // 页签: 购物车 / 观察清单
++        const tabBar = document.createElement("div");
++        tabBar.className = "fac_tabs";
++        const tabCart = document.createElement("button");
++        tabCart.type = "button";
++        tabCart.className = "fac_tab on";
++        tabCart.dataset.tab = "cart";
++        tabCart.textContent = "🛒 " + (language === "EN" ? "Cart" : "购物车");
++        const tabWatch = document.createElement("button");
++        tabWatch.type = "button";
++        tabWatch.className = "fac_tab";
++        tabWatch.dataset.tab = "watch";
++        const watchN = document.createElement("b");
++        watchN.className = "fac_watch-n";
++        watchN.textContent = "0";
++        tabWatch.appendChild(document.createTextNode("☆ " + t("watchTab") + " "));
++        tabWatch.appendChild(watchN);
++        tabBar.appendChild(tabCart);
++        tabBar.appendChild(tabWatch);
++
++        const cartPane = document.createElement("div");
++        cartPane.className = "fac_tabpane fac_tabpane-cart";
++        cartPane.appendChild(btnArea);
++        cartPane.appendChild(genBr());
++        cartPane.appendChild(inputBox);
++        cartPane.appendChild(genBr());
++        cartPane.appendChild(btnArea2);
++
 +        const dealsBox = document.createElement("div");
 +        dealsBox.className = "fac_deals";
-+        fastAddCartPanel.appendChild(genBr());
-+        fastAddCartPanel.appendChild(dealsBox);
++        cartPane.appendChild(genBr());
++        cartPane.appendChild(dealsBox);
 +        G_Objs.dealsBox = dealsBox;
++
++        // 观察清单面板
++        const watchPane = document.createElement("div");
++        watchPane.className = "fac_tabpane fac_tabpane-watch";
++        watchPane.hidden = true;
+ 
++        const watchHead = document.createElement("div");
++        watchHead.className = "fac_watch-head";
++        const watchTitle = document.createElement("b");
++        watchTitle.textContent = t("watchTab");
++        const watchSub = document.createElement("span");
++        watchSub.className = "fac_watch-sub";
++        watchHead.appendChild(watchTitle);
++        watchHead.appendChild(watchSub);
++
++        const watchActions = document.createElement("div");
++        watchActions.className = "fac_watch-actions";
++        const mkWatchBtn = (act, label, title) => {
++            const b = document.createElement("button");
++            b.type = "button";
++            b.className = "fac_smallbtn";
++            b.dataset.act = act;
++            b.textContent = label;
++            if (title) b.title = title;
++            b.addEventListener("click", () => uiWatchAction(act));
++            return b;
++        };
++        watchActions.appendChild(mkWatchBtn("all-to-cart", t("watchAllToCart"), t("watchToCartTitle")));
++        watchActions.appendChild(mkWatchBtn("all-from-cart", t("watchAllFromCart"), t("watchAddTitle")));
++
++        const watchList = document.createElement("div");
++        watchList.className = "fac_watch-list";
++
++        const watchIo = document.createElement("div");
++        watchIo.className = "fac_watch-actions fac_watch-io";
++        watchIo.appendChild(mkWatchBtn("export", t("watchExport")));
++        watchIo.appendChild(mkWatchBtn("import", t("watchImport")));
++        watchIo.appendChild(mkWatchBtn("clear", t("watchClear")));
++
++        const watchBox = genTxt(GM_getValue("fac_watch_text") ?? "", t("watchPlaceholder"));
++        watchBox.className = "fac_inputbox fac_watch-text";
++        G_Objs.watchBox = watchBox;
++
++        watchPane.appendChild(watchHead);
++        watchPane.appendChild(watchActions);
++        watchPane.appendChild(watchList);
++        watchPane.appendChild(watchIo);
++        watchPane.appendChild(watchBox);
++
++        fastAddCartPanel.appendChild(tabBar);
++        fastAddCartPanel.appendChild(cartPane);
++        fastAddCartPanel.appendChild(watchPane);
++
++        const setWatchTab = (tab, persist) => {
++            const next = tab === "watch" ? "watch" : "cart";
++            G_Objs.watchTab = next;
++            tabCart.classList.toggle("on", next === "cart");
++            tabWatch.classList.toggle("on", next === "watch");
++            cartPane.hidden = next !== "cart";
++            watchPane.hidden = next !== "watch";
++            if (persist !== false) GM_setValue("fac_watch_tab", next);
++        };
++        tabCart.addEventListener("click", () => setWatchTab("cart"));
++        tabWatch.addEventListener("click", () => setWatchTab("watch"));
++        setWatchTab(GM_getValue("fac_watch_tab", "cart"), false);
++        G_Objs.setWatchTab = setWatchTab;
++        renderWatchlist();
 +
          window.addEventListener("beforeunload", () => {
              GM_setValue("fac_cart", inputBox.value);
              GM_setValue("fac_discount", chkDiscount.checked);
-@@ -596,16 +663,65 @@
+             GM_setValue("fac_discount2", chkDiscount2.checked);
++            GM_setValue("fac_watch_text", watchBox.value);
          });
  
          //等待购物车加载完毕, 显示额外面板
+-        const timer = setInterval(() => {
+-            const container = document.querySelector(
+-                "section>div:last-child>div[class$='Panel']>div[class$='Panel']>div:last-child div[class$='Panel']"
 +        //2026-12 新版购物车为 React 渲染, 且页面里可能同时存在隐藏的 SSR 模板;
 +        //优先挂到「可见的购物车主面板」内、内容区之前, 被重绘移除时自动补挂
 +        const findMountPoint = () => {
 +            const mains = [...document.querySelectorAll("section > div:last-child > div[class$='Panel']")].filter(
 +                (el) => el.getClientRects().length > 0
-+            );
+             );
+-            if (container) {
+-                clearInterval(timer);
 +            for (const main of mains) {
 +                const content = [...main.children].find(
 +                    (el) => el.tagName === "DIV" && el.classList.contains("Panel")
@@ -238,25 +643,18 @@
 +            setTimeout(() => {
 +                try {
 +                    renderDeals();
++                    renderWatchlist();
 +                    applyRowMarks();
 +                } catch (e) {}
 +            }, 0);
 +            return true;
 +        };
 +        mountPanel();
-         const timer = setInterval(() => {
--            const container = document.querySelector(
--                "section>div:last-child>div[class$='Panel']>div[class$='Panel']>div:last-child div[class$='Panel']"
--            );
--            if (container) {
--                clearInterval(timer);
--
--                container.parentElement.insertBefore(fastAddCartPanel, container);
--            }
--        }, 2000);
++        const timer = setInterval(() => {
 +            if (!fastAddCartPanel.isConnected) mountPanel();
 +        }, 1500);
-+
+ 
+-                container.parentElement.insertBefore(fastAddCartPanel, container);
 +        // 购物车优惠: 折扣到期 / SteamDB / 史低 (延迟到脚本其余初始化完成后再跑)
 +        setTimeout(() => refreshDeals(false), 0);
 +        setInterval(() => {
@@ -272,12 +670,13 @@
 +                    b.textContent = label;
 +                    b.className = "fac_badge fac_badge--" + dealSeverity(endTs);
 +                }
-+            }
+             }
+-        }, 2000);
 +        }, 5000);
      }
  
      // getStoreItem([730], null, null).then((data) => console.log(data)).catch(err => console.error(err))
-@@ -624,11 +740,7 @@
+@@ -624,11 +1111,7 @@
          const regShort = new RegExp(/^([\s]*|)(\d+)/);
  
          return new Promise(async (resolve, reject) => {
@@ -290,7 +689,7 @@
  
              const timer = setInterval(async () => {
                  let txt = document.getElementById("fac_diag");
-@@ -808,43 +920,67 @@
+@@ -808,43 +1291,67 @@
  
                              txt.textContent = "3/4 解析游戏信息成功";
  
@@ -318,17 +717,15 @@
                              console.log(data);
  
 -                            txt.textContent = "4/4 导入购物车成功";
--
--                            dialog.close();
--
 +                            if (data.failed.length) {
 +                                txt.textContent = `4/4 完成, ${data.failed.length} 个未加入: ${data.failed.join(", ")}`;
 +                            } else {
 +                                txt.textContent = "4/4 导入购物车成功";
 +                            }
-+
+ 
+-                            dialog.close();
 +                            Swal.close();
-+
+ 
 +                            if (data.failed.length === 0) {
 +                                setTimeout(() => {
 +                                    window.location.reload();
@@ -374,7 +771,7 @@
  
              const timer = setInterval(async () => {
                  let txt = document.getElementById("fac_diag");
-@@ -853,23 +989,16 @@
+@@ -853,23 +1360,16 @@
  
                      const result = [];
  
@@ -403,7 +800,7 @@
                          }
  
                          const count = subIds.length + bundleIds.length;
-@@ -880,65 +1009,74 @@
+@@ -880,65 +1380,74 @@
                              const store_items = await getStoreItem(null, subIds, bundleIds);
                              txt.textContent = "2/4 读取游戏信息成功";
  
@@ -504,7 +901,7 @@
                          resolve(result.join("\n"));
                      }
                  }
-@@ -951,11 +1089,7 @@
+@@ -951,11 +1460,7 @@
          const setGiftInfo = await inputGiftee(setToGift);
  
          return new Promise(async (resolve, reject) => {
@@ -517,7 +914,7 @@
  
              const timer = setInterval(async () => {
                  let txt = document.getElementById("fac_diag");
-@@ -1026,17 +1160,24 @@
+@@ -1026,17 +1531,24 @@
  
                              txt.textContent = "3/3 批量修改购物车成功";
  
@@ -545,7 +942,7 @@
                          resolve();
                      }
                  }
-@@ -1147,7 +1288,8 @@
+@@ -1147,7 +1659,8 @@
  
      // 获取游戏详情
      function getStoreItem(appIds = null, subIds = null, bundleIds = null) {
@@ -555,7 +952,7 @@
              const ids = [];
              if (appIds) {
                  for (let x of appIds) {
-@@ -1167,6 +1309,7 @@
+@@ -1167,6 +1680,7 @@
  
              if (ids.length === 0) {
                  reject([false, "未提供有效ID"]);
@@ -563,7 +960,7 @@
              }
  
              const payload = {
-@@ -1177,6 +1320,7 @@
+@@ -1177,6 +1691,7 @@
                      steam_realm: "1",
                  },
                  data_request: {
@@ -571,7 +968,7 @@
                      include_all_purchase_options: true,
                  },
              };
-@@ -1203,174 +1347,1118 @@
+@@ -1203,174 +1718,1671 @@
          });
      }
  
@@ -580,6 +977,24 @@
 -        return new Promise((resolve, reject) => {
 -            fetch(
 -                `https://api.steampowered.com/IAccountCartService/GetCart/v1/?access_token=${accessToken}`,
+-                {
+-                    method: "GET",
+-                }
+-            )
+-                .then(async (response) => {
+-                    if (response.ok) {
+-                        const {
+-                            response: { cart },
+-                        } = await response.json();
+-                        resolve(cart);
+-                    } else {
+-                        reject(t("networkRequestError"));
+-                    }
+-                })
+-                .catch((err) => {
+-                    reject(err);
+-                });
+-        });
 +    /* ==================== 新版数据层 (2026-12): 同源 cookie + um 网关 ==================== */
 +    const pbEncoder = new TextEncoder();
 +    const pbDecoder = new TextDecoder();
@@ -595,7 +1010,7 @@
 +            out.push(b);
 +        } while (v > 0n);
 +        return out;
-+    }
+     }
 +    const pbKey = (field, wire) => pbVarint(BigInt(field) * 8n + BigInt(wire));
 +    const pbUInt = (field, v) => [...pbKey(field, 0), ...pbVarint(v)];
 +    const pbBool = (field, v) => pbUInt(field, v ? 1 : 0);
@@ -604,7 +1019,19 @@
 +        return [...pbKey(field, 2), ...pbVarint(b.length), ...b];
 +    };
 +    const pbMsg = (field, bytes) => [...pbKey(field, 2), ...pbVarint(bytes.length), ...bytes];
-+
+ 
+-    //添加购物车
+-    function addItemsToAccountCart(
+-        subIds = null,
+-        bundleIds = null,
+-        isPrivate = false
+-    ) {
+-        return new Promise((resolve, reject) => {
+-            const items = [];
+-            if (subIds) {
+-                for (let x of subIds) {
+-                    items.push({ packageid: x });
+-                }
 +    function toBase64(bytes) {
 +        let bin = "";
 +        for (const b of bytes) bin += String.fromCharCode(b);
@@ -623,7 +1050,11 @@
 +                r |= BigInt(b & 0x7f) << shift;
 +                if (!(b & 0x80)) break;
 +                shift += 7n;
-+            }
+             }
+-            if (bundleIds) {
+-                for (let x of bundleIds) {
+-                    items.push({ bundleid: x });
+-                }
 +            return r;
 +        };
 +        while (p < buf.length) {
@@ -642,7 +1073,10 @@
 +                p += 8;
 +            } else {
 +                break;
-+            }
+             }
+-            if (items.length === 0) {
+-                reject([false, "未提供有效ID"]);
+-            }
 +        }
 +        return out;
 +    }
@@ -667,7 +1101,12 @@
 +            return "";
 +        }
 +    };
-+
+ 
+-            for (let x of items) {
+-                x["gift_info"] = null; //giftInfo;
+-                x["flags"] = {
+-                    is_gift: false,
+-                    is_private: isPrivate == true,
 +    // um 网关: 查询走 GET + input_protobuf_encoded, 变更走 POST + application/octet-stream
 +    async function umCall(method, bytes, isConst) {
 +        const baseUrl = "https://store.steampowered.com/um/AccountCart/" + method + "/";
@@ -687,28 +1126,73 @@
 +                    status: r.status,
 +                    buf: new Uint8Array(await r.arrayBuffer()),
 +                    eresult: r.headers.get("x-eresult"),
-+                };
-+            }
+                 };
+             }
+-
+-            const payload = {
+-                user_country: userCountry,
+-                items,
+-                navdata: {
+-                    domain: "store.steampowered.com",
+-                    controller: "default",
+-                    method: "default",
+-                    submethod: "",
+-                    feature: "spotlight",
+-                    depth: 1,
+-                    countrycode: userCountry,
+-                    webkey: 0,
+-                    is_client: false,
+-                    curator_data: {
+-                        clanid: null,
+-                        listid: null,
+-                    },
+-                    is_likely_bot: false,
+-                    is_utm: false,
 +            const r = await fetch(baseUrl, {
 +                ...baseOpts,
 +                method: "POST",
 +                headers: {
 +                    ...baseOpts.headers,
 +                    "Content-Type": "application/octet-stream",
-+                },
+                 },
 +                body: new Uint8Array(bytes),
 +            });
 +            return {
 +                status: r.status,
 +                buf: new Uint8Array(await r.arrayBuffer()),
 +                eresult: r.headers.get("x-eresult"),
-+            };
+             };
+-            const json = JSON.stringify(payload);
 +        } catch (e) {
 +            console.error("[FAC] um 请求失败", method, e);
 +            return { status: 0, buf: new Uint8Array(), eresult: null };
 +        }
 +    }
-+
+ 
+-            fetch(
+-                `https://api.steampowered.com/IAccountCartService/AddItemsToCart/v1/?access_token=${accessToken}`,
+-                {
+-                    method: "POST",
+-                    body: `input_json=${json}`,
+-                    headers: {
+-                        "content-type": "application/x-www-form-urlencoded; charset=UTF-8",
+-                    },
+-                }
+-            )
+-                .then(async (response) => {
+-                    if (response.ok) {
+-                        const {
+-                            response: { cart },
+-                        } = await response.json();
+-                        resolve(cart);
+-                    } else {
+-                        reject(t("networkRequestError"));
+-                    }
+-                })
+-                .catch((err) => {
+-                    reject(err);
+-                });
+-        });
 +    // 读取购物车 -> [{ id, packageid, bundleid, amount, priceFormatted, isGift, isPrivate, giftee }]
 +    // 返回 null 表示读取失败 (多为登录会话失效)
 +    async function getCartRaw() {
@@ -742,8 +1226,21 @@
 +            });
 +        }
 +        return items;
-+    }
-+
+     }
+ 
+-    //编辑购物车
+-    function editAccountCart(itemId, isGift, isPrivate, giftInfo = null) {
+-        return new Promise((resolve, reject) => {
+-            const payload = {
+-                line_item_id: itemId,
+-                user_country: userCountry,
+-                gift_info: giftInfo,
+-                flags: {
+-                    is_gift: isGift,
+-                    is_private: isPrivate,
+-                },
+-            };
+-            const json = JSON.stringify(payload);
 +    // 国家码兜底: 部分入口读不到 Config 时, 拉一次购物车页 SSR 解析
 +    async function ensureCountry() {
 +        if (userCountry) return userCountry;
@@ -759,7 +1256,14 @@
 +        } catch (e) {}
 +        return userCountry;
 +    }
-+
+ 
+-            console.log(json);
+-
+-            fetch(
+-                `https://api.steampowered.com/IAccountCartService/ModifyLineItem/v1/?access_token=${accessToken}`,
+-                {
+-                    method: "POST",
+-                    body: `input_json=${json}`,
 +    function ssrFromHtml(html) {
 +        const m = String(html || "").match(
 +            /<script[^>]*id="valve-ssr-data"[^>]*>([\s\S]*?)<\/script>/i
@@ -821,34 +1325,28 @@
 +        try {
 +            const r = await fetch(
 +                "https://store.steampowered.com/cart/addtocart?redirect=1",
-                 {
--                    method: "GET",
++                {
 +                    method: "POST",
 +                    credentials: "include",
-+                    headers: {
+                     headers: {
+-                        "content-type": "application/x-www-form-urlencoded; charset=UTF-8",
 +                        "Content-Type": "application/x-www-form-urlencoded; charset=UTF-8",
-+                    },
+                     },
 +                    body: body.toString(),
                  }
 -            )
 -                .then(async (response) => {
 -                    if (response.ok) {
 -                        const {
--                            response: { cart },
+-                            response: { line_item_ids, cart },
 -                        } = await response.json();
--                        resolve(cart);
+-                        resolve([line_item_ids, cart]);
 -                    } else {
 -                        reject(t("networkRequestError"));
 -                    }
 -                })
 -                .catch((err) => {
 -                    reject(err);
--                });
--        });
--    }
--
--    //添加购物车
--    function addItemsToAccountCart(
 +            );
 +            return r.ok;
 +        } catch (e) {
@@ -894,12 +1392,11 @@
 +
 +    //添加购物车 (2026-12: 表单 POST, 3 并发, 提交后回读校验)
 +    async function addItemsToAccountCart(
-         subIds = null,
-         bundleIds = null,
--        isPrivate = false
++        subIds = null,
++        bundleIds = null,
 +        isPrivate = false,
 +        onProgress = null
-     ) {
++    ) {
 +        const items = [];
 +        if (subIds) {
 +            for (let x of subIds) items.push(["sub", x]);
@@ -1005,6 +1502,553 @@
 +        }
 +    }
 +
++    /* ==================== 观察清单 (watchlist): 购物车 <-> 清单 搬运 / 导入导出 ==================== */
++    function escHtml(s) {
++        return String(s == null ? "" : s).replace(/[&<>"']/g, (c) => (
++            { "&": "&amp;", "<": "&lt;", ">": "&gt;", "\"": "&quot;", "'": "&#39;" }[c]
++        ));
++    }
++
++    // 单个商品的购买项 -> 观察清单的补全信息 (名称 / 商店路径 / 折扣快照)
++    function pickOwnStoreOption(si, kind) {
++        if (!si) return null;
++        const opts = Array.isArray(si.purchase_options) ? si.purchase_options : [];
++        const best = si.best_purchase_option || null;
++        const isOwn = (o) => !!o && (kind === "bundle"
++            ? o.bundleid != null
++            : kind === "app"
++                ? (o.packageid != null || o.bundleid != null)
++                : o.bundleid == null && o.packageid != null);
++        if (best && isOwn(best)) return best;
++        const own = opts.filter(isOwn);
++        if (own.length) {
++            return own.find((o) => Array.isArray(o.active_discounts) && o.active_discounts.length) || own[0];
++        }
++        return best || opts[0] || null;
++    }
++
++    function optionDealFields(opt) {
++        const out = {};
++        if (!opt) return out;
++        const pct = Number(opt.discount_pct) || 0;
++        if (pct) out.pct = pct;
++        if (opt.formatted_final_price) out.priceText = opt.formatted_final_price;
++        if (opt.formatted_original_price) out.originalText = opt.formatted_original_price;
++        if (opt.final_price_in_cents != null) out.priceCents = Number(opt.final_price_in_cents) || 0;
++        let endTs = 0;
++        for (const d of opt.active_discounts || []) {
++            endTs = Math.max(endTs, Number(d.discount_end_date) || 0);
++        }
++        if (endTs) out.endTs = endTs;
++        const pm = String(out.priceText || "").match(/^[^\d\-.,]+/);
++        if (pm) out.pricePrefix = pm[0];
++        return out;
++    }
++
++    function applyStoreItemToWatch(rec, si) {
++        if (!si) return rec;
++        const patch = Object.assign({}, rec);
++        if (si.name) patch.name = si.name;
++        if (si.store_url_path) patch.storePath = si.store_url_path;
++        if (si.appid != null && rec.kind !== "app") patch.appid = String(si.appid);
++        if (Array.isArray(si.included_appids)) patch.included = si.included_appids.map(String);
++        if (rec.kind === "sub" || rec.kind === "bundle") {
++            Object.assign(patch, optionDealFields(pickOwnStoreOption(si, rec.kind)));
++        }
++        return normalizeWatchItem(patch);
++    }
++
++    // 批量补全名称/价格: 按 kind 各打一次 GetItems
++    async function enrichWatchRecords(recs) {
++        if (!recs || !recs.length) return;
++        for (const kind of ["app", "sub", "bundle"]) {
++            const list = recs.filter((r) => r && r.kind === kind);
++            if (!list.length) continue;
++            let items = [];
++            try {
++                const ids = list.map((r) => Number(r.id));
++                if (kind === "app") items = await getStoreItem(ids, null, null);
++                else if (kind === "sub") items = await getStoreItem(null, ids, null);
++                else items = await getStoreItem(null, null, ids);
++            } catch (e) {
++                console.warn("[FAC] 观察清单读取商品信息失败", kind, e);
++                continue;
++            }
++            for (const r of list) {
++                const si = (items || []).find((x) => {
++                    if (!x) return false;
++                    if (kind === "app") return Number(x.appid != null ? x.appid : x.id) === Number(r.id);
++                    if (Number(x.id) !== Number(r.id)) return false;
++                    if (x.item_type != null) return Number(x.item_type) === (kind === "bundle" ? 2 : 1);
++                    return true;
+                 });
+-        });
++                if (!si) continue;
++                Object.assign(r, applyStoreItemToWatch(r, si));
++            }
++        }
+     }
+ 
+-    //删除购物车
+-    function deleteAccountCart() {
+-        return new Promise((resolve, reject) => {
+-            fetch(
+-                `https://api.steampowered.com/IAccountCartService/DeleteCart/v1/?access_token=${accessToken}`,
+-                {
+-                    method: "POST",
+-                }
+-            )
+-                .then(async (response) => {
+-                    if (response.ok) {
+-                        const {
+-                            response: { line_item_ids, cart },
+-                        } = await response.json();
+-                        resolve([line_item_ids, cart]);
+-                    } else {
+-                        reject(t("networkRequestError"));
++    // 新版购物车的真正移除接口: /um/AccountCart/RemoveItemFromCart/ (1 line_item_id, 2 user_country)
++    async function removeCartLineItem(lineItemId) {
++        let id;
++        try {
++            id = BigInt(String(lineItemId));
++        } catch (e) {
++            return { ok: false, why: "line_item_id 无效" };
++        }
++        if (id <= 0n) return { ok: false, why: "line_item_id 无效" };
++        const country = userCountry || (await ensureCountry()) || "";
++        const bytes = [...pbUInt(1, id), ...(country ? pbString(2, country) : [])];
++        const r = await umCall("RemoveItemFromCart", bytes, false);
++        if (r.status !== 200) return { ok: false, why: "HTTP " + r.status };
++        if (r.eresult && r.eresult !== "1") return { ok: false, why: "eresult " + r.eresult };
++        if (!r.buf || !r.buf.length) return { ok: false, why: "空响应（可能未登录）" };
++        if (r.buf[0] === 0x3c) return { ok: false, why: "返回了网页（会话可能失效）" };
++        return { ok: true, why: "" };
++    }
++
++    async function verifyCartLinesGone(lineIds) {
++        const after = await getCartRaw();
++        if (after === null) return false;
++        const left = new Set(after.map((x) => String(x.id)));
++        return lineIds.every((id) => !left.has(String(id)));
++    }
++
++    // 购物车 -> 观察清单. keys 为 ['sub/123','bundle/456']; 空/未传 = 全部购物车.
++    // 先写入清单 -> 调 RemoveItemFromCart -> 回读 GetCart 验证; 移除失败会回滚清单, 保证不丢/不重复.
++    async function moveCartToWatchlist(keys, opts) {
++        opts = opts || {};
++        const result = { moved: [], failed: [], error: "" };
++        const cart = await getCartRaw();
++        if (cart === null) {
++            result.error = t("watchNeedLogin");
++            return result;
++        }
++        const groups = new Map();
++        for (const li of cart) {
++            if (!li || !(li.packageid || li.bundleid)) continue;
++            const k = dealKeyOf(li);
++            if (!groups.has(k)) groups.set(k, []);
++            groups.get(k).push(li);
++        }
++        const wanted = Array.isArray(keys) && keys.length ? keys : Array.from(groups.keys());
++        const dealByKey = new Map((dealState.deals || []).map((d) => [d.key, d]));
++
++        for (const key of wanted) {
++            const lines = groups.get(key) || [];
++            if (!lines.length) {
++                result.failed.push({ key: key, why: t("watchNotInCart") });
++                continue;
++            }
++            let rec = dealByKey.has(key) ? watchItemFromDeal(dealByKey.get(key)) : null;
++            if (!rec) {
++                const parts = String(key).split("/");
++                rec = watchItemFromSpec({ kind: parts[0], id: Number(parts[1]), source: "cart" });
++            }
++            if (!rec) {
++                result.failed.push({ key: key, why: "无效商品" });
++                continue;
++            }
++            if (!rec.name) await enrichWatchRecords([rec]);
++
++            const prevItems = watchState.items;
++            const merged = mergeWatchItems(prevItems, [rec]);
++            watchState.items = merged.items;
++            saveWatchlist();
++            renderWatchlist();
++
++            const lineIds = lines.map((li) => li.id).filter(Boolean);
++            let okAll = lineIds.length > 0;
++            let why = okAll ? "" : "缺少 line_item_id";
++            for (const lid of lineIds) {
++                const rr = await removeCartLineItem(lid);
++                if (!rr.ok) {
++                    okAll = false;
++                    why = rr.why;
++                    break;
++                }
++            }
++            if (okAll && !(await verifyCartLinesGone(lineIds))) {
++                okAll = false;
++                why = "移除后回读仍在购物车";
++            }
++            if (okAll) {
++                result.moved.push(key);
++            } else {
++                watchState.items = prevItems;
++                saveWatchlist();
++                renderWatchlist();
++                result.failed.push({ key: key, why: why });
++            }
++        }
++        return result;
++    }
++
++    // 观察清单条目 -> 可加购的购买项 (sub/bundle). app 类型按当前商店最优购买项解析.
++    async function resolveWatchTarget(item) {
++        if (item.kind === "sub" || item.kind === "bundle") {
++            return { kind: item.kind, id: Number(item.id) };
++        }
++        if (item.kind === "app") {
++            let items = [];
++            try {
++                items = await getStoreItem([Number(item.id)], null, null);
++            } catch (e) {
++                return { error: t("watchNoOption") };
++            }
++            const si = (items || []).find((x) =>
++                x && Number(x.appid != null ? x.appid : x.id) === Number(item.id)
++            ) || (items || [])[0];
++            if (!si) return { error: t("watchNoOption") };
++            const opt = pickOwnStoreOption(si, "app");
++            if (opt && opt.bundleid) return { kind: "bundle", id: Number(opt.bundleid), name: si.name || "" };
++            if (opt && opt.packageid) return { kind: "sub", id: Number(opt.packageid), name: si.name || "" };
++            return { error: t("watchNoOption") };
++        }
++        return { error: t("watchNoOption") };
++    }
++
++    // 观察清单 -> 购物车. 只移除已由 AddItemsToCart + GetCart 回读确认在购物车里的条目;
++    // 已在购物车的条目直接视为成功; 失败条目保留在清单并记下 lastError.
++    async function moveWatchlistToCart(keys, opts) {
++        opts = opts || {};
++        const result = { restored: [], already: [], failed: [], error: "" };
++        const wantedSet = Array.isArray(keys) && keys.length ? new Set(keys) : null;
++        const targets = watchState.items.filter((it) => !wantedSet || wantedSet.has(it.key));
++        if (!targets.length) return result;
++
++        const planned = [];
++        for (const item of targets) {
++            const tgt = await resolveWatchTarget(item);
++            if (tgt.error) {
++                item.lastError = tgt.error;
++                result.failed.push({ key: item.key, why: tgt.error });
++                continue;
++            }
++            planned.push({ item: item, target: tgt });
++        }
++
++        const confirmed = [];
++        if (planned.length) {
++            const cart = await getCartRaw();
++            const cartKeys = new Set(
++                (cart || []).filter((x) => x && (x.packageid || x.bundleid)).map((x) => dealKeyOf(x))
++            );
++            const toAdd = [];
++            for (const p of planned) {
++                const ck = watchKeyOf(p.target.kind, p.target.id);
++                if (cartKeys.has(ck)) {
++                    result.already.push(p.item.key);
++                    confirmed.push(p.item.key);
++                } else {
++                    toAdd.push(p);
++                }
++            }
++            if (toAdd.length) {
++                const uniq = (arr) => [...new Set(arr)];
++                const subIds = uniq(toAdd.filter((p) => p.target.kind === "sub").map((p) => p.target.id));
++                const bundleIds = uniq(toAdd.filter((p) => p.target.kind === "bundle").map((p) => p.target.id));
++                let res;
++                try {
++                    res = await addItemsToAccountCart(
++                        subIds.length ? subIds : null,
++                        bundleIds.length ? bundleIds : null,
++                        false,
++                        null
++                    );
++                } catch (e) {
++                    res = {
++                        failed: toAdd.map((p) => watchKeyOf(p.target.kind, p.target.id)),
++                        error: e && e.message ? e.message : String(e),
++                    };
++                }
++                const failedSet = new Set((res.failed || []).map(String));
++                for (const p of toAdd) {
++                    const ck = watchKeyOf(p.target.kind, p.target.id);
++                    if (failedSet.has(ck)) {
++                        p.item.lastError = t("watchToCartFailed") + (res.error ? ": " + res.error : "");
++                        result.failed.push({ key: p.item.key, why: p.item.lastError });
++                    } else {
++                        p.item.lastError = null;
++                        confirmed.push(p.item.key);
+                     }
+-                })
+-                .catch((err) => {
+-                    reject(err);
++                }
++            }
++        }
++
++        result.restored = confirmed.slice();
++        const removeSet = new Set(confirmed);
++        watchState.items = watchState.items.filter((it) => !removeSet.has(it.key));
++        saveWatchlist();
++        renderWatchlist();
++        return result;
++    }
++
++    async function importWatchlistText(text) {
++        const parsed = parseWatchlistText(text, watchState.items);
++        if (!parsed.adds.length) {
++            return { added: [], duplicates: parsed.duplicates, invalid: parsed.invalid };
++        }
++        const recs = parsed.adds
++            .map((spec) => watchItemFromSpec({ kind: spec.kind, id: spec.id, name: spec.name, source: "import" }))
++            .filter(Boolean);
++        await enrichWatchRecords(recs);
++        const merged = mergeWatchItems(watchState.items, recs);
++        watchState.items = merged.items;
++        saveWatchlist();
++        renderWatchlist();
++        return { added: merged.added, duplicates: parsed.duplicates, invalid: parsed.invalid };
++    }
++
++    function reloadSoon() {
++        if (typeof G_Objs.reloadHook === "function") {
++            G_Objs.reloadHook();
++            return;
++        }
++        setTimeout(() => {
++            try { window.location.reload(); } catch (e) {}
++        }, 600);
++    }
++
++    function showWatchFailures(title, failed) {
++        const rows = (failed || []).map((f) => {
++            const it = watchState.items.find((x) => x.key === f.key);
++            const name = it ? watchItemDisplayName(it) : (f.key || "?");
++            return "<li><b>" + escHtml(name) + "</b><span>" + escHtml(f.why) + "</span></li>";
++        }).join("");
++        return showHtmlAlert(
++            title,
++            "<div>" + escHtml(t("watchFailures")) + "</div><ul class=\"fac_watch-fail\">" + rows + "</ul>",
++            false
++        );
++    }
++
++    async function uiMoveCartToWatchlist(keys) {
++        const res = await moveCartToWatchlist(keys, {});
++        if (res.error) {
++            await showAlert(t("tips"), res.error, false);
++            return;
++        }
++        if (res.failed.length) await showWatchFailures(t("watchMovedTitle"), res.failed);
++        if (res.moved.length) {
++            if (typeof G_Objs.setWatchTab === "function") G_Objs.setWatchTab("watch");
++            reloadSoon();
++        }
++    }
++
++    async function uiMoveWatchItemToCart(key) {
++        const res = await moveWatchlistToCart([key], {});
++        if (res.failed.length) {
++            await showWatchFailures(t("watchRestoredTitle"), res.failed);
++            return;
++        }
++        if (res.restored.length) reloadSoon();
++    }
++
++    function confirmDeleteWatchItem(key) {
++        const it = watchState.items.find((x) => x.key === key);
++        if (!it) return;
++        Swal.fire({
++            title: language === "EN" ? "Remove from watchlist" : "从观察清单移除",
++            text: watchItemDisplayName(it),
++            theme: "auto",
++            icon: "warning",
++            showCancelButton: true,
++            confirmButtonText: t("yes"),
++            cancelButtonText: t("no"),
++        }).then(({ isConfirmed }) => {
++            if (!isConfirmed) return;
++            watchState.items = watchState.items.filter((x) => x.key !== key);
++            saveWatchlist();
++            renderWatchlist();
++        });
++    }
++
++    function watchClearUI() {
++        if (!watchState.items.length) return;
++        Swal.fire({
++            title: language === "EN" ? "Clear watchlist" : "清空观察清单",
++            text: t("watchEmpty"),
++            theme: "auto",
++            icon: "warning",
++            showCancelButton: true,
++            confirmButtonText: t("yes"),
++            cancelButtonText: t("no"),
++        }).then(({ isConfirmed }) => {
++            if (!isConfirmed) return;
++            watchState.items = [];
++            saveWatchlist();
++            renderWatchlist();
++        });
++    }
++
++    function watchExportUI() {
++        const text = formatWatchlistText(watchState.items);
++        if (!text) {
++            showAlert(t("tips"), t("watchEmpty"), false);
++            return;
++        }
++        const box = document.querySelector(".fac_watch-text");
++        if (!box) return;
++        if (box.value.trim() !== "") {
++            Swal.fire({
++                text: t("exportConfirm"),
++                theme: "auto",
++                showCancelButton: true,
++                confirmButtonText: t("exportConfirmReplace"),
++                cancelButtonText: t("exportConfirmAppend"),
++            }).then(({ isConfirmed, isDenied }) => {
++                if (isConfirmed) box.value = text;
++                else if (isDenied) box.value = box.value.replace(/\s+$/, "") + "\n" + text;
++            });
++        } else {
++            box.value = text;
++        }
++    }
++
++    async function watchImportUI() {
++        const box = document.querySelector(".fac_watch-text");
++        if (!box) return;
++        const res = await importWatchlistText(box.value);
++        const fmt = t("watchSummary");
++        const summary = typeof fmt === "function"
++            ? fmt(res.added.length, res.duplicates, res.invalid)
++            : String(fmt);
++        await showAlert(t("watchImportDone"), summary, res.added.length > 0 || res.invalid === 0);
++    }
++
++    async function uiWatchAction(act) {
++        if (act === "all-from-cart") {
++            const res = await moveCartToWatchlist(null, {});
++            if (res.error) {
++                await showAlert(t("tips"), res.error, false);
++                return;
++            }
++            if (res.failed.length) await showWatchFailures(t("watchMovedTitle"), res.failed);
++            if (res.moved.length) {
++                if (typeof G_Objs.setWatchTab === "function") G_Objs.setWatchTab("watch");
++                reloadSoon();
++            }
++            return;
++        }
++        if (act === "all-to-cart") {
++            const res = await moveWatchlistToCart(null, {});
++            if (res.failed.length) await showWatchFailures(t("watchRestoredTitle"), res.failed);
++            if (res.restored.length) reloadSoon();
++            return;
++        }
++        if (act === "export") { watchExportUI(); return; }
++        if (act === "import") { await watchImportUI(); return; }
++        if (act === "clear") { watchClearUI(); return; }
++    }
++
++    function renderWatchlist() {
++        const count = document.querySelector(".fac_watch-n");
++        if (count) count.textContent = String(watchState.items.length);
++        const sub = document.querySelector(".fac_watch-sub");
++        if (sub) sub.textContent = watchState.items.length
++            ? watchState.items.length + (language === "EN" ? " item(s)" : " 项")
++            : "";
++        const list = document.querySelector(".fac_watch-list");
++        if (!list) return;
++        while (list.firstChild) list.removeChild(list.firstChild);
++        if (!watchState.items.length) {
++            const empty = document.createElement("div");
++            empty.className = "fac_watch-empty";
++            empty.textContent = t("watchEmpty");
++            list.appendChild(empty);
++            return;
++        }
++        for (const it of watchState.items) {
++            const row = document.createElement("div");
++            row.className = "fac_watch-item";
++            row.dataset.key = it.key;
++
++            const nameEl = document.createElement("a");
++            nameEl.className = "fac_watch-name";
++            nameEl.href = watchStoreUrl(it.kind, it.id) || "#";
++            nameEl.target = "_blank";
++            nameEl.rel = "noopener noreferrer";
++            nameEl.textContent = watchItemDisplayName(it);
++            nameEl.title = it.key;
++            row.appendChild(nameEl);
++
++            const idEl = document.createElement("span");
++            idEl.className = "fac_watch-id";
++            idEl.textContent = it.key;
++            row.appendChild(idEl);
++
++            if (it.pct) {
++                const pct = document.createElement("span");
++                pct.className = "fac_watch-disc";
++                pct.textContent = "-" + it.pct + "%";
++                row.appendChild(pct);
++            }
++            if (it.priceText) {
++                const price = document.createElement("span");
++                price.className = "fac_watch-price";
++                price.textContent = it.priceText;
++                row.appendChild(price);
++            }
++            if (it.endTs) {
++                const badge = document.createElement("span");
++                badge.className = "fac_badge fac_badge--" + dealSeverity(it.endTs);
++                badge.textContent = "⏳ " + remainLabel(it.endTs);
++                badge.title = "折扣到期: " + absTime(it.endTs);
++                row.appendChild(badge);
++            }
++
++            const acts = document.createElement("span");
++            acts.className = "fac_watch-item-acts";
++            const addBtn = document.createElement("button");
++            addBtn.type = "button";
++            addBtn.className = "fac_smallbtn";
++            addBtn.dataset.act = "item-to-cart";
++            addBtn.textContent = t("watchToCart");
++            addBtn.title = t("watchToCartTitle");
++            addBtn.addEventListener("click", () => uiMoveWatchItemToCart(it.key));
++            const delBtn = document.createElement("button");
++            delBtn.type = "button";
++            delBtn.className = "fac_smallbtn fac_smallbtn--danger";
++            delBtn.dataset.act = "item-delete";
++            delBtn.textContent = "✕";
++            delBtn.title = language === "EN" ? "Remove from watchlist" : "从观察清单移除";
++            delBtn.addEventListener("click", () => confirmDeleteWatchItem(it.key));
++            acts.appendChild(addBtn);
++            acts.appendChild(delBtn);
++            row.appendChild(acts);
++
++            if (it.lastError) {
++                const err = document.createElement("div");
++                err.className = "fac_watch-err";
++                err.textContent = it.lastError;
++                row.appendChild(err);
++            }
++            list.appendChild(row);
++        }
++    }
++    /* ==================== 观察清单 end ==================== */
 +    /* ==================== 购物车优惠信息: 折扣到期 / SteamDB / 史低 (IsThereAnyDeal) ==================== */
 +    const ITAD_CFG = {
 +        home: "https://isthereanydeal.com/",
@@ -1219,11 +2263,7 @@
 +    let itadMapsCache = null;
 +
 +    function gmRequest(opts) {
-         return new Promise((resolve, reject) => {
--            const items = [];
--            if (subIds) {
--                for (let x of subIds) {
--                    items.push({ packageid: x });
++        return new Promise((resolve, reject) => {
 +            if (typeof GM_xmlhttpRequest !== "function") {
 +                reject(new Error("GM_xmlhttpRequest 不可用"));
 +                return;
@@ -1368,11 +2408,8 @@
 +                    itadSave("gid");
 +                } catch (e) {
 +                    console.warn("[FAC] ITAD lookup 失败", e && e.message ? e.message : e);
-                 }
-             }
--            if (bundleIds) {
--                for (let x of bundleIds) {
--                    items.push({ bundleid: x });
++                }
++            }
 +            for (const d of pending) {
 +                const ck = d.key + "|" + cc;
 +                const gid = maps.gid[d.key];
@@ -1380,40 +2417,7 @@
 +                    maps.miss[ck] = Date.now();
 +                    itadSave("miss");
 +                    continue;
-                 }
--            }
--            if (items.length === 0) {
--                reject([false, "未提供有效ID"]);
--            }
--
--            for (let x of items) {
--                x["gift_info"] = null; //giftInfo;
--                x["flags"] = {
--                    is_gift: false,
--                    is_private: isPrivate == true,
--                };
--            }
--
--            const payload = {
--                user_country: userCountry,
--                items,
--                navdata: {
--                    domain: "store.steampowered.com",
--                    controller: "default",
--                    method: "default",
--                    submethod: "",
--                    feature: "spotlight",
--                    depth: 1,
--                    countrycode: userCountry,
--                    webkey: 0,
--                    is_client: false,
--                    curator_data: {
--                        clanid: null,
--                        listid: null,
--                    },
--                    is_likely_bot: false,
--                    is_utm: false,
--                },
++                }
 +                const wait = itadLastAt + ITAD_CFG.gapMs - Date.now();
 +                if (wait > 0) await new Promise((r) => setTimeout(r, wait));
 +                itadLastAt = Date.now();
@@ -1451,17 +2455,7 @@
 +                text: "🔥 史低",
 +                cls: "fac_low fac_low--hit",
 +                title: "当前 " + d.priceText + " 已是 Steam 史低（数据来自 IsThereAnyDeal）",
-             };
--            const json = JSON.stringify(payload);
--
--            fetch(
--                `https://api.steampowered.com/IAccountCartService/AddItemsToCart/v1/?access_token=${accessToken}`,
--                {
--                    method: "POST",
--                    body: `input_json=${json}`,
--                    headers: {
--                        "content-type": "application/x-www-form-urlencoded; charset=UTF-8",
--                    },
++            };
 +        }
 +        return {
 +            text: "史低 " + lowText,
@@ -1560,6 +2554,14 @@
 +                low.title = lowV.title;
 +                row.appendChild(low);
 +            }
++            const wbtn = document.createElement("button");
++            wbtn.type = "button";
++            wbtn.className = "fac_smallbtn fac_watch-inline";
++            wbtn.dataset.key = d.key;
++            wbtn.textContent = t("watchAdd");
++            wbtn.title = t("watchAddTitle");
++            wbtn.addEventListener("click", () => uiMoveCartToWatchlist([d.key]));
++            row.appendChild(wbtn);
 +            box.appendChild(row);
 +        }
 +    }
@@ -1596,20 +2598,7 @@
 +                    if (removeCount !== 1) break;
 +                    rows.push({ rowEl: cur, links: [...links].map((a) => a.getAttribute("href") || "") });
 +                    break;
-                 }
--            )
--                .then(async (response) => {
--                    if (response.ok) {
--                        const {
--                            response: { cart },
--                        } = await response.json();
--                        resolve(cart);
--                    } else {
--                        reject(t("networkRequestError"));
--                    }
--                })
--                .catch((err) => {
--                    reject(err);
++                }
 +            }
 +        }
 +        return rows;
@@ -1721,6 +2710,18 @@
 +                l.title = lowV.title;
 +                marks.appendChild(l);
 +            }
++            const wb = document.createElement("button");
++            wb.type = "button";
++            wb.className = "fac_smallbtn fac_watch-mark";
++            wb.dataset.key = d.key;
++            wb.textContent = t("watchAdd");
++            wb.title = t("watchAddTitle");
++            wb.addEventListener("click", (ev) => {
++                ev.preventDefault();
++                ev.stopPropagation();
++                uiMoveCartToWatchlist([d.key]);
++            });
++            marks.appendChild(wb);
 +        }
 +    }
 +
@@ -1736,6 +2737,13 @@
 +                dealState.error = "无法读取购物车";
 +                dealState.loading = false;
 +                renderDeals();
++                return;
++            }
++            if (!items.length) {
++                dealState.deals = [];
++                dealState.loading = false;
++                renderDeals();
++                applyRowMarks();
 +                return;
 +            }
 +            if (force) {
@@ -1758,73 +2766,6 @@
 +                    renderDeals();
 +                    applyRowMarks();
                  });
--        });
--    }
--
--    //编辑购物车
--    function editAccountCart(itemId, isGift, isPrivate, giftInfo = null) {
--        return new Promise((resolve, reject) => {
--            const payload = {
--                line_item_id: itemId,
--                user_country: userCountry,
--                gift_info: giftInfo,
--                flags: {
--                    is_gift: isGift,
--                    is_private: isPrivate,
--                },
--            };
--            const json = JSON.stringify(payload);
--
--            console.log(json);
--
--            fetch(
--                `https://api.steampowered.com/IAccountCartService/ModifyLineItem/v1/?access_token=${accessToken}`,
--                {
--                    method: "POST",
--                    body: `input_json=${json}`,
--                    headers: {
--                        "content-type": "application/x-www-form-urlencoded; charset=UTF-8",
--                    },
--                }
--            )
--                .then(async (response) => {
--                    if (response.ok) {
--                        const {
--                            response: { line_item_ids, cart },
--                        } = await response.json();
--                        resolve([line_item_ids, cart]);
--                    } else {
--                        reject(t("networkRequestError"));
--                    }
--                })
--                .catch((err) => {
--                    reject(err);
--                });
--        });
--    }
--
--    //删除购物车
--    function deleteAccountCart() {
--        return new Promise((resolve, reject) => {
--            fetch(
--                `https://api.steampowered.com/IAccountCartService/DeleteCart/v1/?access_token=${accessToken}`,
--                {
--                    method: "POST",
--                }
--            )
--                .then(async (response) => {
--                    if (response.ok) {
--                        const {
--                            response: { line_item_ids, cart },
--                        } = await response.json();
--                        resolve([line_item_ids, cart]);
--                    } else {
--                        reject(t("networkRequestError"));
--                    }
--                })
--                .catch((err) => {
--                    reject(err);
--                });
 +            }
 +        } catch (e) {
 +            console.error("[FAC] 优惠信息读取失败", e);
@@ -1846,7 +2787,47 @@
          });
      }
  
-@@ -1461,4 +2549,44 @@
+@@ -1396,6 +3408,39 @@
+             confirmButtonText: t("ok"),
+         });
+     }
++
++    // 调试 / 自动化测试入口 (Tampermonkey 沙箱内, 不污染页面业务)
++    try {
++        window.__FAC__ = {
++            watchlist: watchState,
++            core: {
++                watchKindOf,
++                watchKeyOf,
++                watchStoreUrl,
++                parseWatchSpec,
++                normalizeWatchItem,
++                normalizeWatchlist,
++                watchItemFromDeal,
++                watchItemFromSpec,
++                mergeWatchItems,
++                parseWatchlistText,
++                formatWatchlistLine,
++                formatWatchlistText,
++                watchItemDisplayName,
++            },
++            moveCartToWatchlist,
++            moveWatchlistToCart,
++            importWatchlistText,
++            renderWatchlist,
++            setWatch: (items) => {
++                watchState.items = normalizeWatchlist(items);
++                saveWatchlist();
++                renderWatchlist();
++                return watchState.items;
++            },
++            G_Objs,
++        };
++    } catch (e) {}
+ })();
+ 
+ GM_addStyle(`
+@@ -1461,4 +3506,75 @@
    border: gray;
    border-radius: 5px;
  }
@@ -1890,4 +2871,35 @@
 +}
 +.fac_low--hit { color:#a4d007; border-color:rgba(164,208,7,.55); background:rgba(164,208,7,.12); font-weight:700; }
 +.fac_marks { display:inline-flex; align-items:center; flex-wrap:wrap; gap:4px; margin-left:6px; vertical-align:middle; }
++
++/* ===== 观察清单 (watchlist) ===== */
++.fac_tabs { display:flex; gap:2px; margin-bottom:6px; border-bottom:1px solid rgba(255,255,255,.15); }
++.fac_tab { background:transparent; border:1px solid transparent; border-bottom:none; color:#8f98a0; padding:4px 10px; cursor:pointer; font-size:12px; border-radius:3px 3px 0 0; }
++.fac_tab:hover { color:#c7d5e0; }
++.fac_tab.on { color:#fff; background:#3d4450; border-color:#55606b; }
++.fac_tab b { color:#66c0f4; }
++.fac_tabpane[hidden] { display:none !important; }
++.fac_smallbtn { padding:1px 7px; font-size:11px; line-height:18px; cursor:pointer; color:#c7d5e0; background:#3d4450; border:1px solid #55606b; border-radius:3px; }
++.fac_smallbtn:hover { color:#fff; background:#4c5866; }
++.fac_smallbtn--danger:hover { background:#7a2f2f; border-color:#a34a4a; color:#fff; }
++.fac_watch-head { display:flex; align-items:baseline; gap:8px; margin:4px 0; }
++.fac_watch-head b { color:#66c0f4; }
++.fac_watch-sub { color:#8f98a0; font-size:11px; }
++.fac_watch-actions { display:flex; flex-wrap:wrap; gap:6px; margin:4px 0; }
++.fac_watch-io { margin-top:6px; }
++.fac_watch-list { margin:4px 0; }
++.fac_watch-item { display:flex; align-items:center; flex-wrap:wrap; gap:6px; padding:4px 0; border-bottom:1px dashed rgba(255,255,255,.08); font-size:12px; }
++.fac_watch-name { color:#66c0f4; font-weight:600; text-decoration:none; max-width:100%; overflow:hidden; text-overflow:ellipsis; }
++.fac_watch-name:hover { text-decoration:underline; }
++.fac_watch-id { color:#8f98a0; font-size:11px; }
++.fac_watch-disc { color:#a4d007; font-weight:700; }
++.fac_watch-price { color:#fff; font-weight:600; }
++.fac_watch-item-acts { margin-left:auto; display:inline-flex; gap:4px; }
++.fac_watch-err { flex-basis:100%; color:#ff6b6b; font-size:11px; }
++.fac_watch-empty { color:#8f98a0; padding:6px 0; }
++.fac_watch-text { min-height:80px; margin-top:4px; }
++.fac_watch-inline { margin-left:4px; }
++.fac_watch-mark { margin-left:2px; }
++.fac_watch-fail { margin:6px 0 0; padding-left:18px; color:#c7d5e0; }
++.fac_watch-fail li span { display:block; color:#ff9b9b; font-size:11px; }
  `);

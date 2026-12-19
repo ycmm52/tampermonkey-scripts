@@ -1,0 +1,311 @@
+// Integration tests: boot the real userscript in jsdom against a fake Steam backend.
+import test from "node:test";
+import assert from "node:assert/strict";
+import { FakeSteam, boot, makeCatalog } from "./helpers/harness.mjs";
+
+const CART_TWO = [
+  { id: "1001", packageid: 440408, amount: 116300, priceFormatted: "NT$ 1,163.00" },
+  { id: "1002", bundleid: 847489, amount: 100000, priceFormatted: "NT$ 1,000.00" },
+];
+
+async function bootCart(opts = {}) {
+  const backend = new FakeSteam({
+    catalog: makeCatalog(),
+    cart: opts.cart || CART_TWO,
+    loggedIn: opts.loggedIn !== false,
+  });
+  const h = await boot({
+    backend,
+    storage: opts.storage || new Map(),
+    initialTab: opts.initialTab,
+    rowsHtml: opts.rowsHtml || "",
+  });
+  h.window.__FAC__.G_Objs.reloadHook = () => { h.reloads = (h.reloads || 0) + 1; };
+  if (opts.cart && opts.cart.length) {
+    await h.waitFor(() => h.document.querySelectorAll(".fac_deal").length === opts.cart.length);
+  } else if (opts.loggedIn !== false) {
+    await h.waitFor(() => h.document.querySelector(".fac_deals-sub"));
+  }
+  return h;
+}
+
+function watchItems(h) {
+  return JSON.parse(JSON.stringify(h.window.__FAC__.watchlist.items || []));
+}
+
+function stored(h) {
+  try { return JSON.parse(h.storage.get("fac_watchlist") || "[]"); } catch (e) { return []; }
+}
+
+test("panel boots with cart/watchlist tabs and deal rows get a Watch button", async (t) => {
+  const h = await bootCart();
+  t.after(() => h.close());
+
+  assert.ok(h.window.__FAC__, "test hook present");
+  assert.ok(h.document.querySelector(".fac_panel"), "panel mounted");
+  assert.ok(h.document.querySelector('.fac_tab[data-tab="watch"]'), "watchlist tab exists");
+  assert.equal(h.document.querySelector(".fac_watch-n").textContent, "0");
+  assert.equal(h.document.querySelectorAll(".fac_deal").length, 2);
+  assert.equal(h.document.querySelectorAll(".fac_deal .fac_watch-inline").length, 2);
+  assert.equal(h.document.querySelector(".fac_watch-empty").textContent.length > 0, true);
+
+  const watchPane = h.document.querySelector(".fac_tabpane-watch");
+  assert.equal(watchPane.hidden, true);
+  h.document.querySelector('.fac_tab[data-tab="watch"]').click();
+  assert.equal(watchPane.hidden, false);
+  assert.equal(h.document.querySelector(".fac_tabpane-cart").hidden, true);
+});
+
+test("cart -> watchlist: removes via RemoveItemFromCart, verifies, keeps deal metadata", async (t) => {
+  const h = await bootCart();
+  t.after(() => h.close());
+
+  const res = await h.window.__FAC__.moveCartToWatchlist(["sub/440408"], { reload: false });
+  assert.deepEqual(res.moved, ["sub/440408"]);
+  assert.deepEqual(res.failed, []);
+  assert.equal(res.error, "");
+
+  // backend state: only the bundle remains, RemoveItemFromCart used the right line item + country
+  assert.deepEqual(h.backend.cartKeys(), ["bundle/847489"]);
+  assert.equal(h.backend.removeCalls.length, 1);
+  assert.deepEqual(h.backend.removeCalls[0], { id: "1001", country: "TW" });
+
+  // watchlist record
+  assert.equal(watchItems(h).length, 1);
+  const it = watchItems(h)[0];
+  assert.equal(it.key, "sub/440408");
+  assert.equal(it.name, "艾尔登法环");
+  assert.equal(it.pct, 35);
+  assert.equal(it.priceText, "NT$ 1,163.00");
+  assert.equal(it.endTs, 4102444800);
+  assert.equal(it.source, "cart");
+  assert.deepEqual(stored(h).map((x) => x.key), ["sub/440408"]);
+
+  // DOM updates
+  assert.equal(h.document.querySelector(".fac_watch-n").textContent, "1");
+  assert.equal(h.document.querySelectorAll(".fac_watch-item").length, 1);
+  assert.equal(h.document.querySelector(".fac_watch-name").textContent, "艾尔登法环");
+});
+
+test("cart -> watchlist: removal that does not stick is rolled back and reports failure", async (t) => {
+  const h = await bootCart();
+  t.after(() => h.close());
+  h.backend.ignoreRemove = true; // returns 200 + cart body, but item stays in cart
+
+  const res = await h.window.__FAC__.moveCartToWatchlist(["sub/440408"], { reload: false });
+  assert.deepEqual(res.moved, []);
+  assert.equal(res.failed.length, 1);
+  assert.equal(res.failed[0].key, "sub/440408");
+  assert.match(res.failed[0].why, /回读/);
+  assert.equal(h.backend.cartKeys().length, 2);
+  assert.equal(watchItems(h).length, 0, "rollback: watchlist must not keep an item still in cart");
+  assert.deepEqual(stored(h), []);
+  assert.equal(h.document.querySelector(".fac_watch-item"), null);
+});
+
+test("cart -> watchlist: HTTP failure from RemoveItemFromCart is rolled back", async (t) => {
+  const h = await bootCart();
+  t.after(() => h.close());
+  h.backend.failRemove = true;
+
+  const res = await h.window.__FAC__.moveCartToWatchlist(["sub/440408"], { reload: false });
+  assert.deepEqual(res.moved, []);
+  assert.match(res.failed[0].why, /HTTP 500/);
+  assert.equal(watchItems(h).length, 0);
+  assert.equal(h.backend.cartKeys().length, 2);
+});
+
+test("cart -> watchlist all: moves every cart line item and handles duplicates cleanly", async (t) => {
+  const h = await bootCart();
+  t.after(() => h.close());
+
+  const res = await h.window.__FAC__.moveCartToWatchlist(null, { reload: false });
+  assert.deepEqual(res.moved.sort(), ["bundle/847489", "sub/440408"]);
+  assert.deepEqual(res.failed, []);
+  assert.deepEqual(h.backend.cartKeys(), []);
+  assert.equal(watchItems(h).length, 2);
+  assert.equal(h.document.querySelector(".fac_watch-n").textContent, "2");
+});
+
+test("watchlist -> cart: batch AddItemsToCart with TW country, verified by cart read-back", async (t) => {
+  const storage = new Map();
+  storage.set("fac_watchlist", JSON.stringify([
+    { kind: "sub", id: 440408, name: "艾尔登法环", addedAt: 1 },
+    { kind: "bundle", id: 847489, name: "黑神话：悟空 套装", addedAt: 2 },
+  ]));
+  const h = await bootCart({ cart: [], storage, initialTab: "watch" });
+  t.after(() => h.close());
+  assert.equal(watchItems(h).length, 2);
+
+  const res = await h.window.__FAC__.moveWatchlistToCart(null, { reload: false });
+  assert.deepEqual(res.failed, []);
+  assert.deepEqual(res.restored.sort(), ["bundle/847489", "sub/440408"]);
+  assert.deepEqual(h.backend.cartKeys().sort(), ["bundle/847489", "sub/440408"]);
+  assert.equal(h.backend.addCalls.length, 1);
+  assert.equal(h.backend.addCalls[0].country, "TW");
+  assert.deepEqual(
+    h.backend.addCalls[0].items.map((x) => (x.bundleid ? `bundle/${x.bundleid}` : `sub/${x.packageid}`)).sort(),
+    ["bundle/847489", "sub/440408"]
+  );
+  assert.equal(watchItems(h).length, 0, "restored items leave the watchlist");
+  assert.deepEqual(stored(h), []);
+});
+
+test("watchlist -> cart: add that is not confirmed stays on watchlist with lastError", async (t) => {
+  const storage = new Map();
+  storage.set("fac_watchlist", JSON.stringify([{ kind: "sub", id: 440408, name: "艾尔登法环", addedAt: 1 }]));
+  const h = await bootCart({ cart: [], storage, initialTab: "watch" });
+  t.after(() => h.close());
+  h.backend.ignoreAdd = true; // AddItemsToCart answers 200 but cart does not change
+
+  const res = await h.window.__FAC__.moveWatchlistToCart(["sub/440408"], { reload: false });
+  assert.deepEqual(res.restored, []);
+  assert.equal(res.failed.length, 1);
+  assert.match(res.failed[0].why, /加入购物车失败/);
+  assert.equal(watchItems(h).length, 1, "failed item must stay on watchlist");
+  assert.ok(watchItems(h)[0].lastError);
+  assert.equal(h.document.querySelector(".fac_watch-err").textContent, watchItems(h)[0].lastError);
+  assert.deepEqual(h.backend.cartKeys(), []);
+  assert.deepEqual(stored(h).map((x) => x.key), ["sub/440408"]);
+});
+
+test("watchlist -> cart: item already in cart is just removed from the watchlist (no add call)", async (t) => {
+  const storage = new Map();
+  storage.set("fac_watchlist", JSON.stringify([{ kind: "sub", id: 440408, name: "艾尔登法环", addedAt: 1 }]));
+  const h = await bootCart({
+    cart: [{ id: "1001", packageid: 440408, amount: 116300, priceFormatted: "NT$ 1,163.00" }],
+    storage,
+    initialTab: "watch",
+  });
+  t.after(() => h.close());
+
+  const res = await h.window.__FAC__.moveWatchlistToCart(["sub/440408"], { reload: false });
+  assert.deepEqual(res.restored, ["sub/440408"]);
+  assert.deepEqual(res.already, ["sub/440408"]);
+  assert.deepEqual(res.failed, []);
+  assert.equal(h.backend.addCalls.length, 0);
+  assert.equal(watchItems(h).length, 0);
+  assert.deepEqual(h.backend.cartKeys(), ["sub/440408"]);
+});
+
+test("import + restore: app entry resolves to the current best package and restores", async (t) => {
+  const h = await bootCart({ cart: [], initialTab: "watch" });
+  t.after(() => h.close());
+
+  const imp = await h.window.__FAC__.importWatchlistText([
+    "730 #CS2",
+    "https://store.steampowered.com/sub/440408",
+    "not-a-link",
+  ].join("\n"));
+  assert.deepEqual(imp.added.sort(), ["app/730", "sub/440408"]);
+  assert.equal(imp.invalid, 1);
+  assert.equal(watchItems(h).length, 2);
+  const app = watchItems(h).find((x) => x.key === "app/730");
+  assert.equal(app.name, "Counter-Strike 2", "name filled from GetItems");
+  assert.equal(app.storePath, "app/730");
+  const sub = watchItems(h).find((x) => x.key === "sub/440408");
+  assert.equal(sub.name, "艾尔登法环");
+  assert.equal(sub.pct, 35);
+
+  const res = await h.window.__FAC__.moveWatchlistToCart(null, { reload: false });
+  assert.deepEqual(res.failed, []);
+  assert.deepEqual(h.backend.cartKeys().sort(), ["sub/440408", "sub/555"]);
+  assert.equal(watchItems(h).length, 0);
+});
+
+test("importWatchlistText: duplicates against existing and within input are not re-added", async (t) => {
+  const storage = new Map();
+  storage.set("fac_watchlist", JSON.stringify([{ kind: "sub", id: 440408, name: "艾尔登法环", addedAt: 5 }]));
+  const h = await bootCart({ cart: [], storage });
+  t.after(() => h.close());
+
+  const res = await h.window.__FAC__.importWatchlistText("sub/440408\nhttps://store.steampowered.com/app/730/\n730");
+  assert.deepEqual(res.added, ["app/730"]);
+  assert.equal(res.duplicates, 2);
+  assert.equal(watchItems(h).length, 2);
+  assert.equal(watchItems(h).find((x) => x.key === "sub/440408").addedAt, 5, "existing addedAt preserved");
+});
+
+test("UI: ☆ Watch button on a deal row moves the item and switches to the watchlist tab", async (t) => {
+  const h = await bootCart();
+  t.after(() => h.close());
+
+  const btn = h.document.querySelector(".fac_deal .fac_watch-inline");
+  const key = btn.dataset.key;
+  btn.click();
+  await h.waitFor(() => watchItems(h).length === 1);
+
+  assert.equal(watchItems(h)[0].key, key);
+  assert.equal(h.document.querySelector(".fac_tab.on").dataset.tab, "watch");
+  assert.equal(h.document.querySelector(".fac_tabpane-watch").hidden, false);
+  assert.equal(h.reloads, 1, "page reload requested after a successful move");
+  assert.ok(!h.backend.cartKeys().includes(key));
+});
+
+test("UI: 'All cart -> Watchlist' moves everything and leaves cart empty", async (t) => {
+  const h = await bootCart();
+  t.after(() => h.close());
+  h.document.querySelector('.fac_tab[data-tab="watch"]').click();
+  h.document.querySelector('[data-act="all-from-cart"]').click();
+  await h.waitFor(() => watchItems(h).length === 2);
+  assert.deepEqual(h.backend.cartKeys(), []);
+  assert.equal(h.reloads, 1);
+  assert.equal(h.document.querySelector(".fac_watch-n").textContent, "2");
+});
+
+test("UI: watchlist textarea import/export round trip and delete", async (t) => {
+  const h = await bootCart({ cart: [], initialTab: "watch" });
+  t.after(() => h.close());
+
+  const box = h.document.querySelector(".fac_watch-text");
+  box.value = "https://store.steampowered.com/app/730/ #CS2\nsub/440408";
+  h.document.querySelector('.fac_watch-io [data-act="import"]').click();
+  await h.waitFor(() => watchItems(h).length === 2);
+  assert.deepEqual(watchItems(h).map((x) => x.key).sort(), ["app/730", "sub/440408"]);
+
+  box.value = "";
+  h.document.querySelector('.fac_watch-io [data-act="export"]').click();
+  const lines = box.value.split("\n");
+  assert.equal(lines.length, 2);
+  assert.ok(lines.some((l) => l.startsWith("sub/440408 #")));
+  assert.ok(lines.some((l) => l.startsWith("app/730 #")));
+
+  // delete with confirmed Swal
+  h.setSwalConfirm(true);
+  h.document.querySelector('.fac_watch-item [data-act="item-delete"]').click();
+  await h.waitFor(() => watchItems(h).length === 1);
+  assert.equal(h.document.querySelectorAll(".fac_watch-item").length, 1);
+});
+
+test("UI: in-row ☆ Watch button (cart DOM row) is attached and moves the matching line item", async (t) => {
+  const rowsHtml = `
+    <div class="cart_row" data-row="440408">
+      <div class="row_title">艾尔登法环</div>
+      <a href="https://store.steampowered.com/sub/440408/">sub link</a>
+      <button type="button" class="remove_btn">移除</button>
+    </div>`;
+  const h = await bootCart({ rowsHtml });
+  t.after(() => h.close());
+  await h.waitFor(() => h.document.querySelectorAll(".fac_deal").length === 2);
+  await h.waitFor(() => h.document.querySelector(".cart_row .fac_marks .fac_watch-mark"));
+
+  const mark = h.document.querySelector(".cart_row .fac_marks .fac_watch-mark");
+  assert.equal(mark.dataset.key, "sub/440408");
+  assert.equal(mark.textContent, "☆ 观察");
+  mark.click();
+  await h.waitFor(() => watchItems(h).length === 1);
+  assert.equal(watchItems(h)[0].key, "sub/440408");
+  assert.deepEqual(h.backend.cartKeys(), ["bundle/847489"]);
+  assert.equal(h.reloads, 1);
+});
+
+test("not logged in: cart -> watchlist reports a clear error and changes nothing", async (t) => {
+  const h = await bootCart({ cart: [], loggedIn: false });
+  t.after(() => h.close());
+
+  const res = await h.window.__FAC__.moveCartToWatchlist(["sub/440408"], { reload: false });
+  assert.ok(res.error.length > 0);
+  assert.match(res.error, /无法读取账号购物车/);
+  assert.deepEqual(res.moved, []);
+  assert.equal(watchItems(h).length, 0);
+});

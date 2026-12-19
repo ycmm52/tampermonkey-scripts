@@ -4,7 +4,16 @@
 
 | 腳本 | 用途 | 安裝檔 |
 | --- | --- | --- |
-| [steam-fast-add-cart](steam-fast-add-cart/) | Chr_ 的 Fast_Add_Cart 修正版：適配 2026-12 新版 Steam 商店，批量匯入/匯出購物車，外加折扣到期時間、SteamDB 連結圖示、Steam 史低（ITAD） | [steam-fast-add-cart.user.js](steam-fast-add-cart/steam-fast-add-cart.user.js) |
+| [steam-fast-add-cart](steam-fast-add-cart/) | Chr_ 的 Fast_Add_Cart 修正版：適配 2026-12 新版 Steam 商店，批量匯入/匯出購物車，觀察清單（購物車 ↔ 清單、匯入匯出），外加折扣到期時間、SteamDB 連結圖示、Steam 史低（ITAD） | [steam-fast-add-cart.user.js](steam-fast-add-cart/steam-fast-add-cart.user.js) |
+
+## 測試
+
+```bash
+npm install
+npm test
+```
+
+每個腳本的測試在 `tests/`（Node test runner + jsdom），用假的 Steam 後端驗證真實 userscript 的協定 payload 與 UI 流程；修改腳本後請先跑過再安裝。
 
 ## 安裝
 

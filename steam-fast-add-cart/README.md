@@ -1,10 +1,27 @@
-# Steam 快速添加购物车 (Chr_) — 5.2 修正版
+# Steam 快速添加购物车 (Chr_) — 5.3 修正版
 
 原始腳本：GreasyFork [#432190 Fast_Add_Cart v5.0](https://greasyfork.org/zh-CN/scripts/432190-fast-add-cart)，作者 **Chr_**（AGPL-3.0）。
-本腳本在 2026-12 Steam 新版商店改版後做了最小修補，並加入 CycleNine「Steam 购物车增强」的**折扣到期時間、SteamDB 圖示連結、Steam 史低**顯示。
+本腳本在 2026-12 Steam 新版商店改版後做了最小修補，並加入 CycleNine「Steam 购物车增强」的**折扣到期時間、SteamDB 圖示連結、Steam 史低**顯示，以及 v5.3 的 **觀察清單**。
 
 - 安裝檔：`steam-fast-add-cart.user.js`
 - 相對原版的 diff：`patch.diff`；原版備份：`original/Fast_Add_Cart-5.0.user.js`
+- 自動化測試：repo 根目錄 `npm test`（見下方「自動化測試」）
+
+## v5.3 新增（觀察清單 Watchlist）
+
+面板新增頁籤「购物车 / 观察清单 N」，清單存在 GM storage（`fac_watchlist`），跨頁保留，供「還在考慮買不買」的暫存分類。
+
+- **購物車 → 清單**：
+  - 購物車優惠列右側「☆ 观察」按鈕
+  - 每個購物車列標題旁的「☆ 观察」按鈕
+  - 觀察清單頁籤的「购物车全部 → 观察清单」
+- **清單 → 購物車**：每項「→ 购物车」、清單頁籤的「全部 → 购物车」。`app/…` 匯入項會用 GetItems 的 `best_purchase_option` 解析成目前可買的 `sub`/`bundle`。
+- **匯入 / 匯出**：觀察清單頁籤的文字框，一行一項；支援商店連結、SteamDB 連結、`app/123`、`a/123`、`sub/123`、`s/123`、`bundle/123`、`b/123`、裸數字 AppID；`#` 後面是備註。匯出格式與購物車匯入相容（`sub/123 #名稱 💳 … 🔖 …`），可直接貼回購物車頁籤匯入。
+- **搬移邏輯（修正 oXnMe 版「暫存架」的痛點）**：
+  - 購物車 → 清單：先把記錄寫入清單 → 呼叫 `POST /um/AccountCart/RemoveItemFromCart/`（`1 line_item_id`, `2 user_country`）→ 再 `GetCart` 回讀，確認該 line item 真的不在購物車，才算成功；失敗會把剛寫入的清單記錄**回滾**，因此不會「兩邊都有」或「兩邊都沒有」。不再依賴點擊 DOM 移除按鈕，也不再要求商品必須有折扣資料或折扣未到期（oXnMe 版只處理 discounted 商品）。
+  - 清單 → 購物車：`AddItemsToCart`（`packageid`/`bundleid` + flags）→ `GetCart` 回讀確認購物車有該 package/bundle 才從清單移除；已在購物車的項目直接移出清單；失敗項目留在清單，於該列顯示 `lastError`。國家碼沿用頁面 `Config` / SSR `storeBrowseContext.country_code` / cookie 的多層解析（oXnMe 版在新 SSR 頁面會退回 `CN`，呼叫 AddItemsToCart 容易失敗或加錯區）。
+  - 成功搬移後自動重新整理購物車頁（與 v5.1 匯入流程相同），讓 React 購物車與清單同步。
+- **修正**：空購物車時優惠區不再顯示「讀取失敗」，改為「购物车为空」。
 
 ## v5.2 新增（購物車優惠資訊）
 
@@ -53,7 +70,24 @@ Steam 2026-12 換成新版 React 商店，移除 `webapi_token`，改用同源 c
 - ITAD 請求：首頁 token → lookup（body `["sub/440408"]`，headers 帶 `ITAD-SessionToken` + `Cookie: country=TW; sess2=…`）→ info（`{"gid":…}`）；`priceCents <= storeLow` 時顯示 `🔥 史低` ✔
 - 舊版商店頁（`#application_config`）初始化無錯誤 ✔
 
-**尚未由本人驗證**：以有你 Steam 登入 session 的真實購物車跑一輪（優惠區塊的 GetCart 路徑與 ITAD 真實 `GM_xmlhttpRequest` 請求）。若 ITAD 顯示「史低查詢中…」不消失，把 F12 Console 的 `[FAC]` 訊息貼給我。
+**尚未由本人驗證**：以有你 Steam 登入 session 的真實購物車跑一輪（優惠區塊的 GetCart 路徑、ITAD 真實 `GM_xmlhttpRequest` 請求，以及 v5.3 的 `RemoveItemFromCart` / 觀察清單搬移）。若觀察清單搬移失敗，把 F12 Console 的 `[FAC]` 訊息與錯誤對話框內容貼給我。
+
+### v5.3 自動化測試
+
+```bash
+cd 這個 repo 根目錄
+npm install        # 只有 jsdom (devDependency)
+npm test
+```
+
+- `tests/core.test.mjs`：從 userscript 的 `FAC_CORE_START/END` 區塊抽出純函式測試（連結解析、匯入去重、清單正規化、合併、匯出格式 round-trip）。
+- `tests/watchlist.test.mjs`：用 jsdom 載入完整 `steam-fast-add-cart.user.js`，搭配 `tests/helpers/harness.mjs` 的模擬 Steam 後端（`GetCart` / `AddItemsToCart` / `RemoveItemFromCart` / `GetItems` 的真實 protobuf 格式），涵蓋：
+  - 購物車 → 清單成功（`RemoveItemFromCart` payload 的 line_item_id + country=TW、GetCart 回讀、清單記錄與 DOM）；
+  - 移除沒生效 / HTTP 500 → 回滾清單，不留下「兩邊都有」；
+  - 全部搬移、清單 → 購物車批次加購、加購未生效時保留清單並記 `lastError`、已在購物車直接移出清單；
+  - `app/730` 匯入 → 用 `best_purchase_option` 解析為 `sub/555` 再加購；
+  - 文字框匯入/匯出、重複與無效行、刪除；優惠列「☆ 观察」、列內「☆ 观察」、頁籤按鈕的 UI 事件。
+- 目前 22 項測試全數通過（`node --test tests/*.test.mjs`）。
 
 ## 安裝
 
@@ -61,10 +95,11 @@ Steam 2026-12 換成新版 React 商店，移除 `webapi_token`，改用同源 c
 2. 用 Chrome 開 `steam-fast-add-cart.user.js`，Tampermonkey 會跳安裝/更新頁，按「安裝」。
 3. 重新整理 `https://store.steampowered.com/cart/`。
 
-版本為 5.2、namespace 為 `https://blog.chrxw.com/fac-patch`、已移除 GreasyFork 的 updateURL，不會被上游 5.0 蓋回去。
+版本為 5.3、namespace 為 `https://blog.chrxw.com/fac-patch`、已移除 GreasyFork 的 updateURL，不會被上游 5.0 蓋回去。
 
 ## 致謝與授權
 
 - 原版 Fast_Add_Cart：Chr_（AGPL-3.0）
 - 「折扣到期 / SteamDB / 史低」的呈現方式與 IsThereAnyDeal 查詢流程參考 **Steam 购物车增强**（GreasyFork #599082，作者 oXnMe / 使用者所稱 CycleNine 版，MIT）；SteamDB 圖示 SVG 取自該腳本。
+- v5.3 觀察清單的 UI 概念（暫存架／頁籤／匯入匯出）參考同一個 oXnMe 腳本；搬移流程改為走 AccountCart API 並回讀驗證，不沿用其 DOM 點擊與折扣天數門檻。
 - 本修補版依 AGPL-3.0 釋出。

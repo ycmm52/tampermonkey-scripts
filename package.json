@@ -1,0 +1,11 @@
+{
+  "name": "tampermonkey-scripts",
+  "private": true,
+  "description": "Personal Tampermonkey userscripts with regression tests",
+  "scripts": {
+    "test": "node --test tests/*.test.mjs"
+  },
+  "devDependencies": {
+    "jsdom": "^26.1.0"
+  }
+}
