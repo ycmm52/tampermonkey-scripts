@@ -1,20 +1,23 @@
 --- a/Steam-Family-Library-Marker-1.32.user.js
 +++ b/steam-family-library-marker.user.js
-@@ -1,8 +1,10 @@
+@@ -1,8 +1,11 @@
  // ==UserScript==
  // @name         Steam 家庭库已有游戏标记
  // @namespace    http://tampermonkey.net/
 -// @version      1.32
-+// @version      1.35
++// @version      1.36
  // @description  能够自动扫描你的家庭库库存，并在Steam游戏页面标记，包括主页、搜索页、详情页、愿望单、分类页，同时支持在其乐社区显示。
 +// @description  2026-12 修正版：改用商店同源 /um protobuf 网关（无需 webapi_token），并适配新版 React 愿望单。
 +// @description  1.35：購物車頁標記家庭庫已有遊戲；bundle 會解析內含實際遊戲逐一比對。
++// @description  1.36：改用 unsafeWindow 讀取頁面 globals，修正 Tampermonkey sandbox 下購物車標記失效。
  // @author       Cliencer Goge
  // @match        https://store.steampowered.com/*
  // @match        https://keylol.com/*
-@@ -13,9 +15,8 @@
+@@ -12,10 +15,10 @@
+ // @grant        GM_setValue
  // @grant        GM_deleteValue
  // @grant        GM_xmlhttpRequest
++// @grant        unsafeWindow
  // @license      GPLv3
 -// @downloadURL https://update.greasyfork.org/scripts/491817/Steam%20%E5%AE%B6%E5%BA%AD%E5%BA%93%E5%B7%B2%E6%9C%89%E6%B8%B8%E6%88%8F%E6%A0%87%E8%AE%B0.user.js
 -// @updateURL https://update.greasyfork.org/scripts/491817/Steam%20%E5%AE%B6%E5%BA%AD%E5%BA%93%E5%B7%B2%E6%9C%89%E6%B8%B8%E6%88%8F%E6%A0%87%E8%AE%B0.meta.js
@@ -23,7 +26,7 @@
  
  /**
   * Skipped minification because the original files appears to be already minified.
-@@ -45,6 +46,356 @@
+@@ -45,6 +48,357 @@
  
  
  
@@ -57,6 +60,7 @@
 +
 +
 +// ===== 2026-12 patch helpers (Steam removed webapi_token; use same-origin /um protobuf gateway) =====
++var PAGE = (typeof unsafeWindow !== 'undefined' && unsafeWindow) ? unsafeWindow : window;
 +function facEscHtml(s) {
 +    return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
 +        return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
@@ -244,7 +248,7 @@
 +}
 +function getStoreLanguage() {
 +    try { var ac = document.getElementById('application_config'); if (ac) { var j = JSON.parse(ac.getAttribute('data-config') || '{}'); if (j.LANGUAGE) return j.LANGUAGE; } } catch (e) {}
-+    try { if (window.Config && window.Config.LANGUAGE) return window.Config.LANGUAGE; } catch (e) {}
++    try { if (PAGE.Config && PAGE.Config.LANGUAGE) return PAGE.Config.LANGUAGE; } catch (e) {}
 +    var map = {
 +        'zh-cn': 'schinese', 'zh-sg': 'schinese', 'zh': 'schinese',
 +        'zh-tw': 'tchinese', 'zh-hk': 'tchinese', 'zh-mo': 'tchinese',
@@ -291,7 +295,7 @@
 +    return true;
 +}
 +function getServerTime() {
-+    try { if (typeof g_ServerTime !== 'undefined' && g_ServerTime) return Number(g_ServerTime); } catch (e) {}
++    try { if (typeof PAGE.g_ServerTime !== 'undefined' && PAGE.g_ServerTime) return Number(PAGE.g_ServerTime); } catch (e) {}
 +    return Math.floor(Date.now() / 1000);
 +}
 +var STEAMID64_BASE = 76561197960265728n;
@@ -333,8 +337,8 @@
 +                }
 +                return '';
 +            }
-+            if (window.SSR && window.SSR.loaderData) found = facFindSteamId(window.SSR.loaderData, 0);
-+            if (!found && window.SSR && window.SSR.renderContext) found = facFindSteamId(window.SSR.renderContext, 0);
++            if (PAGE.SSR && PAGE.SSR.loaderData) found = facFindSteamId(PAGE.SSR.loaderData, 0);
++            if (!found && PAGE.SSR && PAGE.SSR.renderContext) found = facFindSteamId(PAGE.SSR.renderContext, 0);
 +            if (!found) {
 +                var links = document.querySelectorAll('a[href*="/profiles/7656"]');
 +                for (var i = 0; i < links.length; i++) {
@@ -342,8 +346,8 @@
 +                    if (mm) { found = mm[1]; break; }
 +                }
 +            }
-+            if (!found && typeof g_AccountID !== 'undefined' && g_AccountID) {
-+                found = (BigInt(g_AccountID) + STEAMID64_BASE).toString();
++            if (!found && typeof PAGE.g_AccountID !== 'undefined' && PAGE.g_AccountID) {
++                found = (BigInt(PAGE.g_AccountID) + STEAMID64_BASE).toString();
 +            }
 +            if (found) {
 +                out.steamid = found;
@@ -380,7 +384,7 @@
  var dialog,appid,observer
  var isNewUser = false
  var isupdate = false
-@@ -52,12 +403,13 @@
+@@ -52,12 +406,13 @@
  readstorage()
  //console.log(saves)
  const url = window.location.host + window.location.pathname;
@@ -400,7 +404,7 @@
      }
      if(saves.steamid != steamid){
          console.log(saves.noPrompt)
-@@ -183,13 +535,13 @@
+@@ -183,13 +538,13 @@
  
  
      init()
@@ -420,7 +424,7 @@
          let innerText
          if (saves.noPrompt == null || saves.noPrompt == false){
              if(saves.familyGameList.GameList.length == 0){
-@@ -256,11 +608,11 @@
+@@ -256,11 +611,11 @@
          observer.observe(document, {childList: true, subtree: true});
  
      }
@@ -434,7 +438,7 @@
          observer_4()
          var search_results = document.getElementById('search_results')
          observer = new MutationObserver((mutations, obs) => {
-@@ -288,28 +640,33 @@
+@@ -288,28 +643,33 @@
  
  
      }
@@ -488,7 +492,7 @@
          let lists = document.body.querySelectorAll("div.ImpressionTrackedElement")
              lists.forEach(function(bar){
                  addflag(bar.querySelector('a'))
-@@ -346,27 +703,29 @@
+@@ -346,27 +706,29 @@
      }
  
      function init(){
@@ -527,7 +531,7 @@
          }
          function btnonclick(){
              let temp_isAutoScan = saves.settings.isAutoScan
-@@ -398,44 +757,103 @@
+@@ -398,44 +760,103 @@
              })
              observer_5()
              function showFamilyGames(){
@@ -658,7 +662,7 @@
                          //添加查看游戏的逻辑
                          showFamilyGames()
                          setting_block.Dismiss()
-@@ -515,6 +933,264 @@
+@@ -515,6 +936,264 @@
              }
          }
      }
@@ -700,7 +704,7 @@
 +    }
 +    function facCartItemsFromSsr(){
 +        try {
-+            var rc = window.SSR && window.SSR.renderContext;
++            var rc = PAGE.SSR && PAGE.SSR.renderContext;
 +            var q = rc && rc.queryData;
 +            if(typeof q === 'string') q = JSON.parse(q);
 +            if(!q || !q.queries) return [];
@@ -923,7 +927,7 @@
      function observer_6(){
          let block = document.getElementById('wishlist_ctn')
          if(block){
-@@ -638,7 +1314,12 @@
+@@ -638,7 +1317,12 @@
              flag.innerHTML = '在家庭库中&nbsp;&nbsp;'
              flag.style = "background:url('data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAsAAAAKCAYAAABi8KSDAAAAGXRFWHRTb2Z0d2FyZQBBZG9iZSBJbWFnZVJlYWR5ccllPAAAAyJpVFh0WE1MOmNvbS5hZG9iZS54bXAAAAAAADw/eHBhY2tldCBiZWdpbj0i77u/IiBpZD0iVzVNME1wQ2VoaUh6cmVTek5UY3prYzlkIj8+IDx4OnhtcG1ldGEgeG1sbnM6eD0iYWRvYmU6bnM6bWV0YS8iIHg6eG1wdGs9IkFkb2JlIFhNUCBDb3JlIDUuMy1jMDExIDY2LjE0NTY2MSwgMjAxMi8wMi8wNi0xNDo1NjoyNyAgICAgICAgIj4gPHJkZjpSREYgeG1sbnM6cmRmPSJodHRwOi8vd3d3LnczLm9yZy8xOTk5LzAyLzIyLXJkZi1zeW50YXgtbnMjIj4gPHJkZjpEZXNjcmlwdGlvbiByZGY6YWJvdXQ9IiIgeG1sbnM6eG1wPSJodHRwOi8vbnMuYWRvYmUuY29tL3hhcC8xLjAvIiB4bWxuczp4bXBNTT0iaHR0cDovL25zLmFkb2JlLmNvbS94YXAvMS4wL21tLyIgeG1sbnM6c3RSZWY9Imh0dHA6Ly9ucy5hZG9iZS5jb20veGFwLzEuMC9zVHlwZS9SZXNvdXJjZVJlZiMiIHhtcDpDcmVhdG9yVG9vbD0iQWRvYmUgUGhvdG9zaG9wIENTNiAoV2luZG93cykiIHhtcE1NOkluc3RhbmNlSUQ9InhtcC5paWQ6OUNDNzBFNTUyMUM0MTFFNDk1REVFODRBNUU5RjA2MUYiIHhtcE1NOkRvY3VtZW50SUQ9InhtcC5kaWQ6OUNDNzBFNTYyMUM0MTFFNDk1REVFODRBNUU5RjA2MUYiPiA8eG1wTU06RGVyaXZlZEZyb20gc3RSZWY6aW5zdGFuY2VJRD0ieG1wLmlpZDo5Q0M3MEU1MzIxQzQxMUU0OTVERUU4NEE1RTlGMDYxRiIgc3RSZWY6ZG9jdW1lbnRJRD0ieG1wLmRpZDo5Q0M3MEU1NDIxQzQxMUU0OTVERUU4NEE1RTlGMDYxRiIvPiA8L3JkZjpEZXNjcmlwdGlvbj4gPC9yZGY6UkRGPiA8L3g6eG1wbWV0YT4gPD94cGFja2V0IGVuZD0iciI/Pv3vUKAAAAAlSURBVHjaYvz//z8DsYARpFhISAivjnfv3jGSp3jUGeQ4AyDAADZHNe2nyOBrAAAAAElFTkSuQmCC') no-repeat 4px 4px #06cfbe"
              if(insertBeforeStyle){
@@ -937,7 +941,7 @@
              }else{
                  node.appendChild(flag);
              }
-@@ -743,184 +1424,140 @@
+@@ -743,184 +1427,140 @@
      if(isdialog){
          ShowConfirmDialog('提示','即将开始扫描，请确认已加入一个有效的家庭组，否则脚本可能会出错，扫描期间不要关闭浏览器，耐心等待！','好的，开始扫描').done(()=>{
              dialog = ShowBlockingWaitDialog('正在扫描家庭组库存...')

@@ -1,10 +1,16 @@
-# Steam 家庭库已有游戏标记 (Cliencer Goge) — 1.35 修正版
+# Steam 家庭库已有游戏标记 (Cliencer Goge) — 1.36 修正版
 
 原始腳本：GreasyFork [#491817 Steam 家庭库已有游戏标记](https://greasyfork.org/zh-CN/scripts/491817-steam-%E5%AE%B6%E5%BA%AD%E5%BA%93%E5%B7%B2%E6%9C%89%E6%B8%B8%E6%88%8F%E6%A0%87%E8%AE%B0) v1.32（最後更新 2025-10-28），作者 **Cliencer Goge**，GPLv3。
 2026-11/12 Steam 商店更新（移除 `webapi_token`、逐步換成 React 頁面）後失效；本版重接資料層與被移除的頁面 API，原功能與 UI 保留，並在 1.34 修掉語言限定與表格 UI 問題、1.35 加入購物車頁家庭庫高亮（含 bundle 展開比對）。
 
 - 安裝檔：`steam-family-library-marker.user.js`
 - 相對原版的 diff：`patch.diff`；原版備份：`original/Steam-Family-Library-Marker-1.32.user.js`
+
+## 1.36 更新（Tampermonkey sandbox 修正）
+
+- 原因：v1.35 在 Tampermonkey 的 sandbox 內直接讀 `window.SSR` / `window.Config` / `g_AccountID`，但 sandbox 的 `window` 不是頁面真正的 window（頁面 globals 不存在）；只有用一般頁面 eval 測試時才會正常，導致實際在 Tampermonkey 內購物車完全沒有高亮。
+- 修法：`@grant unsafeWindow`，以 `var PAGE = unsafeWindow || window` 讀取 `PAGE.SSR`、`PAGE.Config`、`PAGE.g_AccountID`、`PAGE.g_ServerTime`。
+- 已用 ego lite（已登入 Steam 的真實帳號）以「sandbox 模擬」（`window` 無頁面 globals、只有 `unsafeWindow` 有）驗證：v1.35 → 0 高亮；v1.36 → 購物車 3 列全部高亮（2/2、1/2、1/2），與購物車增強腳本同一頁共存正常。
 
 ## 1.35 更新（購物車頁：家庭庫標記）
 

@@ -5,7 +5,7 @@
 | 腳本 | 用途 | 安裝檔 |
 | --- | --- | --- |
 | [steam-fast-add-cart](steam-fast-add-cart/) | Chr_ 的 Fast_Add_Cart 修正版：適配 2026-12 新版 Steam 商店，批量匯入/匯出購物車，觀察清單（購物車 ↔ 清單、匯入匯出），外加折扣到期時間、SteamDB 連結圖示、Steam 史低（ITAD） | [steam-fast-add-cart.user.js](steam-fast-add-cart/steam-fast-add-cart.user.js) |
-| [steam-family-library-marker](steam-family-library-marker/) | Cliencer Goge 的 Steam 家庭库已有游戏标记 1.35 修正版：適配 2026-11/12 移除 webapi_token 與新版 React 願望單／購物車，同源 /um protobuf 閘道；全語言頁首按鈕、單一白色按鈕配色、家庭庫購買動態自適應表格、購物車（含 bundle 展開）家庭庫高亮 | [steam-family-library-marker.user.js](steam-family-library-marker/steam-family-library-marker.user.js) |
+| [steam-family-library-marker](steam-family-library-marker/) | Cliencer Goge 的 Steam 家庭库已有游戏标记 1.36 修正版：適配 2026-11/12 移除 webapi_token 與新版 React 願望單／購物車，同源 /um protobuf 閘道；全語言頁首按鈕、單一白色按鈕配色、家庭庫購買動態自適應表格、購物車（含 bundle 展開）家庭庫高亮（TM sandbox 修正） | [steam-family-library-marker.user.js](steam-family-library-marker/steam-family-library-marker.user.js) |
 
 ## 測試
 

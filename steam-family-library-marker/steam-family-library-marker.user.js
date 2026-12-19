@@ -1,10 +1,11 @@
 // ==UserScript==
 // @name         Steam 家庭库已有游戏标记
 // @namespace    http://tampermonkey.net/
-// @version      1.35
+// @version      1.36
 // @description  能够自动扫描你的家庭库库存，并在Steam游戏页面标记，包括主页、搜索页、详情页、愿望单、分类页，同时支持在其乐社区显示。
 // @description  2026-12 修正版：改用商店同源 /um protobuf 网关（无需 webapi_token），并适配新版 React 愿望单。
 // @description  1.35：購物車頁標記家庭庫已有遊戲；bundle 會解析內含實際遊戲逐一比對。
+// @description  1.36：改用 unsafeWindow 讀取頁面 globals，修正 Tampermonkey sandbox 下購物車標記失效。
 // @author       Cliencer Goge
 // @match        https://store.steampowered.com/*
 // @match        https://keylol.com/*
@@ -14,6 +15,7 @@
 // @grant        GM_setValue
 // @grant        GM_deleteValue
 // @grant        GM_xmlhttpRequest
+// @grant        unsafeWindow
 // @license      GPLv3
 // ==/UserScript==
 // Patched 1.33: Steam removed webapi_token and shipped React wishlist/cart pages (2026-11/12); data layer now uses the same-origin /um gateway.
@@ -76,6 +78,7 @@
 
 
 // ===== 2026-12 patch helpers (Steam removed webapi_token; use same-origin /um protobuf gateway) =====
+var PAGE = (typeof unsafeWindow !== 'undefined' && unsafeWindow) ? unsafeWindow : window;
 function facEscHtml(s) {
     return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
         return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
@@ -263,7 +266,7 @@ function pbToBase64(u8) {
 }
 function getStoreLanguage() {
     try { var ac = document.getElementById('application_config'); if (ac) { var j = JSON.parse(ac.getAttribute('data-config') || '{}'); if (j.LANGUAGE) return j.LANGUAGE; } } catch (e) {}
-    try { if (window.Config && window.Config.LANGUAGE) return window.Config.LANGUAGE; } catch (e) {}
+    try { if (PAGE.Config && PAGE.Config.LANGUAGE) return PAGE.Config.LANGUAGE; } catch (e) {}
     var map = {
         'zh-cn': 'schinese', 'zh-sg': 'schinese', 'zh': 'schinese',
         'zh-tw': 'tchinese', 'zh-hk': 'tchinese', 'zh-mo': 'tchinese',
@@ -310,7 +313,7 @@ function facMountSettingBtn(setting_btn) {
     return true;
 }
 function getServerTime() {
-    try { if (typeof g_ServerTime !== 'undefined' && g_ServerTime) return Number(g_ServerTime); } catch (e) {}
+    try { if (typeof PAGE.g_ServerTime !== 'undefined' && PAGE.g_ServerTime) return Number(PAGE.g_ServerTime); } catch (e) {}
     return Math.floor(Date.now() / 1000);
 }
 var STEAMID64_BASE = 76561197960265728n;
@@ -352,8 +355,8 @@ function getStoreAuth() {
                 }
                 return '';
             }
-            if (window.SSR && window.SSR.loaderData) found = facFindSteamId(window.SSR.loaderData, 0);
-            if (!found && window.SSR && window.SSR.renderContext) found = facFindSteamId(window.SSR.renderContext, 0);
+            if (PAGE.SSR && PAGE.SSR.loaderData) found = facFindSteamId(PAGE.SSR.loaderData, 0);
+            if (!found && PAGE.SSR && PAGE.SSR.renderContext) found = facFindSteamId(PAGE.SSR.renderContext, 0);
             if (!found) {
                 var links = document.querySelectorAll('a[href*="/profiles/7656"]');
                 for (var i = 0; i < links.length; i++) {
@@ -361,8 +364,8 @@ function getStoreAuth() {
                     if (mm) { found = mm[1]; break; }
                 }
             }
-            if (!found && typeof g_AccountID !== 'undefined' && g_AccountID) {
-                found = (BigInt(g_AccountID) + STEAMID64_BASE).toString();
+            if (!found && typeof PAGE.g_AccountID !== 'undefined' && PAGE.g_AccountID) {
+                found = (BigInt(PAGE.g_AccountID) + STEAMID64_BASE).toString();
             }
             if (found) {
                 out.steamid = found;
@@ -971,7 +974,7 @@ if(window.location.host == "store.steampowered.com" && AUTH.loggedIn){
     }
     function facCartItemsFromSsr(){
         try {
-            var rc = window.SSR && window.SSR.renderContext;
+            var rc = PAGE.SSR && PAGE.SSR.renderContext;
             var q = rc && rc.queryData;
             if(typeof q === 'string') q = JSON.parse(q);
             if(!q || !q.queries) return [];
