@@ -1,13 +1,14 @@
 // ==UserScript==
 // @name         Steam 家庭库已有游戏标记
 // @namespace    http://tampermonkey.net/
-// @version      1.38
+// @version      1.39
 // @description  能够自动扫描你的家庭库库存，并在Steam游戏页面标记，包括主页、搜索页、详情页、愿望单、分类页，同时支持在其乐社区显示。
 // @description  2026-12 修正版：改用商店同源 /um protobuf 网关（无需 webapi_token），并适配新版 React 愿望单。
 // @description  1.35：購物車頁標記家庭庫已有遊戲；bundle 會解析內含實際遊戲逐一比對。
 // @description  1.36：改用 unsafeWindow 讀取頁面 globals，修正 Tampermonkey sandbox 下購物車標記失效。
 // @description  1.37：購物車比對區分「本人已擁有」與「家庭庫其他成員擁有」；本人已擁有的遊戲不計入「家庭庫已有」。
 // @description  1.38：防止重繪迴圈閃爍（idempotent 更新＋忽略自身 mutation）；家庭庫徽章改為標題下方獨立一行，不與「包含…」文字重疊。
+// @description  1.39：移除左側色條避免遮住 Includes 首字；徽章以滿寬 wrapper 強制永遠換行顯示。
 // @author       Cliencer Goge
 // @match        https://store.steampowered.com/*
 // @match        https://keylol.com/*
@@ -87,9 +88,12 @@ function facEscHtml(s) {
     });
 }
 function facEnsureStyle() {
-    if (document.getElementById('fac_family_style')) return;
-    var st = document.createElement('style');
+    var st = document.getElementById('fac_family_style');
+    if (st && st.getAttribute('data-fac-ver') === '139') return;
+    if (st) st.remove();
+    st = document.createElement('style');
     st.id = 'fac_family_style';
+    st.setAttribute('data-fac-ver', '139');
     st.textContent = [
       '.fac_dlg_overlay{position:fixed;inset:0;z-index:2147483000;background:rgba(0,0,0,.72);display:flex;align-items:center;justify-content:center;padding:20px;box-sizing:border-box;}',
       '.fac_dlg_box{background:linear-gradient(180deg,#2a3f5a 0%,#1b2838 100%);color:#c7d5e0;border:1px solid #3d5a78;border-radius:6px;box-shadow:0 12px 48px rgba(0,0,0,.7);width:520px;max-width:96vw;max-height:92vh;display:flex;flex-direction:column;font-family:"Motiva Sans",Arial,"Microsoft YaHei",sans-serif;}',
@@ -120,10 +124,11 @@ function facEnsureStyle() {
       '#fac_family_dynamic_root tr.fac_g_new:hover{background:rgba(0,168,96,.42);}',
       '#fac_family_dynamic_root a{color:#66c0f4;text-decoration:none;}',
       '#fac_family_dynamic_root a:hover{text-decoration:underline;}',
-      '.fac_family_cart_hit{background:rgba(6,207,190,.10) !important;box-shadow:inset 3px 0 0 #06cfbe;border-radius:4px;}',
-      '.fac_family_cart_flag{display:inline-flex;align-items:center;margin:4px 0 0 0;padding:1px 6px;border-radius:3px;background:#06cfbe;color:#0b1a1f;font-size:11px;font-weight:700;line-height:16px;vertical-align:middle;white-space:nowrap;width:max-content;max-width:100%;}',
+      '.fac_family_cart_hit{background:rgba(6,207,190,.10) !important;border-radius:4px;}',
+      '.fac_family_cart_flag_row{display:flex;flex-basis:100%;width:100%;align-items:center;margin-top:4px;}',
+      '.fac_family_cart_flag{display:inline-flex;align-items:center;margin:0;padding:1px 6px;border-radius:3px;background:#06cfbe;color:#0b1a1f;font-size:11px;font-weight:700;line-height:16px;vertical-align:middle;white-space:nowrap;width:max-content;max-width:100%;}',
       '.fac_family_cart_app_hit{color:#06cfbe !important;font-weight:600;}',
-      '.fac_family_cart_app_hit::after{content:" \2713";font-weight:700;}',
+      '.fac_family_cart_app_hit::after{content:" \\2713";font-weight:700;}',
       '.fac_family_cart_flag.fac_family_cart_self{background:#3d6a8a;color:#ffffff;}',
       '.fac_family_cart_app_self{color:#c7d5e0 !important;font-weight:600;}',
       '.fac_family_cart_app_self::after{content:" \\2713";font-weight:700;}'
@@ -1029,7 +1034,7 @@ if(window.location.host == "store.steampowered.com" && AUTH.loggedIn){
             var n = nodes[i];
             if(n.nodeType === 3) out += n.nodeValue;
             else if(n.nodeType === 1){
-                if(n.classList && (n.classList.contains('fac_family_cart_flag') || n.classList.contains('fac_marks'))) continue;
+                if(n.classList && (n.classList.contains('fac_family_cart_flag') || n.classList.contains('fac_family_cart_flag_row') || n.classList.contains('fac_marks'))) continue;
                 out += n.textContent;
             }
         }
@@ -1078,6 +1083,8 @@ if(window.location.host == "store.steampowered.com" && AUTH.loggedIn){
     }
     function facCleanupCartRow(rowEl){
         rowEl.classList.remove('fac_family_cart_hit');
+        var wraps = rowEl.querySelectorAll('.fac_family_cart_flag_row');
+        for(var w=0;w<wraps.length;w++) wraps[w].remove();
         var flags = rowEl.querySelectorAll('.fac_family_cart_flag');
         for(var i=0;i<flags.length;i++) flags[i].remove();
         var hits = rowEl.querySelectorAll('.fac_family_cart_app_hit, .fac_family_cart_app_self');
@@ -1126,11 +1133,14 @@ if(window.location.host == "store.steampowered.com" && AUTH.loggedIn){
             if(!host) continue;
             var flag = rowEl.querySelector('.fac_family_cart_flag');
             if(!flag){
+                var flagRow = document.createElement('div');
+                flagRow.className = 'fac_family_cart_flag_row';
                 flag = document.createElement('span');
                 flag.className = 'fac_family_cart_flag';
-                // 放在標題元素之後（自成一行），避免覆蓋/擠壓下方的「包含 N 個項目」文字
-                if(host.parentElement) host.insertAdjacentElement('afterend', flag);
-                else rowEl.appendChild(flag);
+                flagRow.appendChild(flag);
+                // 以滿寬 wrapper 放在標題元素之後 → 在任何 flex 排版下都強制自成新行，不覆蓋「包含 N 個項目」
+                if(host.parentElement) host.insertAdjacentElement('afterend', flagRow);
+                else rowEl.appendChild(flagRow);
             }
             var wantText = (item.apps.length <= 1)
                 ? (isFamily ? '在家庭库中' : '已拥有')
@@ -1176,11 +1186,11 @@ if(window.location.host == "store.steampowered.com" && AUTH.loggedIn){
                 var relevant = false;
                 for(var mi=0; mi<muts.length; mi++){
                     var m = muts[mi], target = m.target;
-                    if(target && target.nodeType === 1 && target.closest && (target.closest('.fac_family_cart_flag') || target.closest('.fac_marks'))) continue;
+                    if(target && target.nodeType === 1 && target.closest && (target.closest('.fac_family_cart_flag') || target.closest('.fac_family_cart_flag_row') || target.closest('.fac_marks'))) continue;
                     var nodes = [];
                     for(var ai=0; ai<m.addedNodes.length; ai++) nodes.push(m.addedNodes[ai]);
                     for(var ri=0; ri<m.removedNodes.length; ri++) nodes.push(m.removedNodes[ri]);
-                    if(nodes.length && nodes.every(function(n){ return n.nodeType === 1 && n.classList && (n.classList.contains('fac_family_cart_flag') || n.classList.contains('fac_marks')); })) continue;
+                    if(nodes.length && nodes.every(function(n){ return n.nodeType === 1 && n.classList && (n.classList.contains('fac_family_cart_flag') || n.classList.contains('fac_family_cart_flag_row') || n.classList.contains('fac_marks')); })) continue;
                     relevant = true; break;
                 }
                 if(!relevant) return;

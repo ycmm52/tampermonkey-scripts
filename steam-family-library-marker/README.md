@@ -1,10 +1,17 @@
-# Steam 家庭库已有游戏标记 (Cliencer Goge) — 1.38 修正版
+# Steam 家庭库已有游戏标记 (Cliencer Goge) — 1.39 修正版
 
 原始腳本：GreasyFork [#491817 Steam 家庭库已有游戏标记](https://greasyfork.org/zh-CN/scripts/491817-steam-%E5%AE%B6%E5%BA%AD%E5%BA%93%E5%B7%B2%E6%9C%89%E6%B8%B8%E6%88%8F%E6%A0%87%E8%AE%B0) v1.32（最後更新 2025-10-28），作者 **Cliencer Goge**，GPLv3。
 2026-11/12 Steam 商店更新（移除 `webapi_token`、逐步換成 React 頁面）後失效；本版重接資料層與被移除的頁面 API，原功能與 UI 保留，並在 1.34 修掉語言限定與表格 UI 問題、1.35 加入購物車頁家庭庫高亮（含 bundle 展開比對）。
 
 - 安裝檔：`steam-family-library-marker.user.js`
 - 相對原版的 diff：`patch.diff`；原版備份：`original/Steam-Family-Library-Marker-1.32.user.js`
+
+## 1.39 更新（購物車：不再遮字、徽章固定新行）
+
+- 移除 `.fac_family_cart_hit` 的左側 inset 色條（原本 row 左緣 3px 會蓋到「Includes…／包含…」的第一個字）；保留淡綠底色＋徽章作高亮，列本身不再有 `box-shadow`。
+- 徽章改用滿寬 wrapper `.fac_family_cart_flag_row`（`display:flex; flex-basis:100%; width:100%`）放在標題元素之後：不論標題長短或父層 flex 排版，`家庭库已有 X/Y` 與 `已拥有 X/Y` 都固定自成新行。
+- `#fac_family_style` 加 `data-fac-ver="139"`；偵測到舊版殘留樣式（例如舊腳本還在頁面上）會直接替換成新 CSS，避免舊色條規則殘留。
+- 實測（ego lite 登入帳號、英文／中文購物車）：高亮列 `box-shadow: none`、徽章 wrapper 354px 滿寬、徽章 `flagNewLine: true`、與 Includes／包含 文字重疊 `false`。
 
 ## 1.37–1.38 更新（購物車：本人已擁有 vs 家庭共享、防閃爍、徽章不重疊）
 
