@@ -47,6 +47,7 @@ npm test
   - [GreasyFork 個人頁](https://greasyfork.org/zh-CN/users/1609253-%E5%B0%8F%E7%8C%AB%E5%81%B7%E8%8F%8A) · [GitHub oXnMe](https://github.com/oXnMe)
   - 授權 MIT。`steam-fast-add-cart/` 的折扣到期／SteamDB 圖示／IsThereAnyDeal 史低呈現與暫存架 UI 概念、SteamDB 圖示 SVG 來源（使用者常稱 CycleNine 版）。
 - **TinyKiecoo** — [Steam Economy Enhancer Upgraded (GreasyFork #607638)](https://greasyfork.org/zh-TW/scripts/607638-steam-economy-enhancer-upgraded)
-  - [GitHub TinyKiecoo/Steam-Economy-Enhancer-Upgraded](https://github.com/TinyKiecoo/Steam-Economy-Enhancer-Upgraded) · 授權 MIT。`steam-economy-enhancer-upgraded/` 的原版來源。
-  - 上游原作 **Nuklon** — [Steam Economy Enhancer](https://github.com/Nuklon/Steam-Economy-Enhancer)（MIT）。
+  - [GreasyFork 個人頁](https://greasyfork.org/users/795581-tinykiecoo) · [GitHub TinyKiecoo/Steam-Economy-Enhancer-Upgraded](https://github.com/TinyKiecoo/Steam-Economy-Enhancer-Upgraded) · 授權 MIT。`steam-economy-enhancer-upgraded/` 的原版來源。
+- **Nuklon** — [Steam Economy Enhancer (GitHub)](https://github.com/Nuklon/Steam-Economy-Enhancer)
+  - [GitHub Nuklon](https://github.com/Nuklon) · 授權 MIT。Steam Economy Enhancer Upgraded 的上游原作（2016 原版，MIT 版權宣告保留在 `steam-economy-enhancer-upgraded/` 的 `.user.js` 與 `original/` 內）。
 - 本 repo：[github.com/ycmm52/tampermonkey-scripts](https://github.com/ycmm52/tampermonkey-scripts) — 修補整合與測試（AGPL-3.0 / GPLv3 / MIT，依各腳本原授權）。

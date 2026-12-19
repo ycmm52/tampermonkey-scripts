@@ -47,6 +47,6 @@ Steam 2025-12 市場新制：TWD、JPY、IDR、UAH、CLP、COP、KZT、UYU 以�
 
 ## 原腳本與致謝
 
-- 原作：**TinyKiecoo** — [Steam Economy Enhancer Upgraded (GreasyFork #607638)](https://greasyfork.org/zh-TW/scripts/607638-steam-economy-enhancer-upgraded)（[GitHub](https://github.com/TinyKiecoo/Steam-Economy-Enhancer-Upgraded)），MIT。
-- 上游原作：**Nuklon** — [Steam Economy Enhancer](https://github.com/Nuklon/Steam-Economy-Enhancer)，MIT。
+- 原作：**TinyKiecoo** — [Steam Economy Enhancer Upgraded (GreasyFork #607638)](https://greasyfork.org/zh-TW/scripts/607638-steam-economy-enhancer-upgraded)（[GreasyFork 個人頁](https://greasyfork.org/users/795581-tinykiecoo)、[GitHub](https://github.com/TinyKiecoo/Steam-Economy-Enhancer-Upgraded)），MIT。
+- 上游原作：**Nuklon** — [Steam Economy Enhancer](https://github.com/Nuklon/Steam-Economy-Enhancer)（[GitHub](https://github.com/Nuklon)），MIT（2016 原版，版權宣告保留在腳本與 `original/` 內）。
 - 7.10.0 TWD 修正：Hermes Agent；repo：[github.com/ycmm52/tampermonkey-scripts](https://github.com/ycmm52/tampermonkey-scripts)。
