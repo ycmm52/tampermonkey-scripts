@@ -1,4 +1,4 @@
-# Steam 快速添加购物车 (Chr_) — 5.8 修正版
+# Steam 快速添加购物车 (Chr_) — 5.9 修正版
 
 原始腳本：GreasyFork [#432190 Fast_Add_Cart v5.0](https://greasyfork.org/zh-CN/scripts/432190-fast-add-cart)，作者 **Chr_**（AGPL-3.0）。
 本腳本在 2026-12 Steam 新版商店改版後做了最小修補，並加入 CycleNine「Steam 购物车增强」的**折扣到期時間、SteamDB 圖示連結、Steam 史低**顯示，以及 v5.3 的 **觀察清單**。
@@ -6,6 +6,14 @@
 - 安裝檔：`steam-fast-add-cart.user.js`
 - 相對原版的 diff：`patch.diff`；原版備份：`original/Fast_Add_Cart-5.0.user.js`
 - 自動化測試：repo 根目錄 `npm test`（見下方「自動化測試」）
+
+## v5.9 修正（購物車優先：重複項目從觀察清單移除）
+
+- 同一商品同時出現在購物車和觀察清單時，一律以購物車為準：購物車頁載入或按 `↻` 重新讀取後，清單裡已在購物車的條目會自動從觀察清單移除（同時更新 GM storage 與頁籤數量），不再兩邊各留一份。
+- 比對規則：`sub/…`／`bundle/…` 條目按 key 比對；`app/…` 條目除了 key，也比對購物車項目的 `appid` 與 `included_appids`（例如購物車買的是 `sub/440408`，清單裡的 `app/1245620` 也會被移除）。共用 appid 但不同商品（例如清單是另一個 sub）不會被誤刪。
+- 匯入觀察清單也套用同一規則：已在購物車的條目不會進清單，匯入結果摘要多一行「已在购物车（已从清单移除） N 项」；其餘條目照舊用同源個人化 GetItems 取價。
+- 原本「清單條目在購物車時改用購物車列價格」的同步分支由本規則取代（該條目已不在清單裡，也不再需要那段逐項貼合）。
+- 測試新增／改寫 5 項（共 50 項全過）：購物車載入自動移除（key 與 appid／`included_appids`）、只移除重複項其餘照常取價、匯入時略過已在購物車的條目、`pruneWatchItemsInCart` 純函式。
 
 ## v5.8 新增（只買所選：一次買一件，其餘自動加回）
 
@@ -131,7 +139,8 @@ npm test
   - v5.6：套裝購物車補齊價與商店整套標價不同時，清單顯示購物車實際價格，且不套用整套折扣／原價。
   - v5.7：同源個人化 GetItems（套裝补齐价、combined 折扣）；觀察清單載入／匯入同步正確價格；史低改用實際價格比較。
   - v5.8：只買所選（一次買一件）：其餘項目先移出、購買完成或回到購物車後自動加回。
-- 目前 46 項測試全數通過（`node --test tests/*.test.mjs`）。
+  - v5.9：購物車優先——已在購物車的觀察清單條目（key／appid／`included_appids` 比對）自動移除，匯入時也略過。
+- 目前 50 項測試全數通過（`node --test tests/*.test.mjs`）。
 
 ## 安裝
 
@@ -139,7 +148,7 @@ npm test
 2. 用 Chrome 開 `steam-fast-add-cart.user.js`，Tampermonkey 會跳安裝/更新頁，按「安裝」。
 3. 重新整理 `https://store.steampowered.com/cart/`。
 
-版本為 5.8、namespace 為 `https://blog.chrxw.com/fac-patch`、已移除 GreasyFork 的 updateURL，不會被上游 5.0 蓋回去。
+版本為 5.9、namespace 為 `https://blog.chrxw.com/fac-patch`、已移除 GreasyFork 的 updateURL，不會被上游 5.0 蓋回去。
 
 ## 致謝與授權
 

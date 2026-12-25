@@ -13,6 +13,7 @@ function loadCore() {
     "watchKindOf", "watchKeyOf", "watchStoreUrl", "parseWatchSpec", "normalizeWatchItem",
     "normalizeWatchlist", "watchItemFromDeal", "watchItemFromSpec", "mergeWatchItems",
     "parseWatchlistText", "formatWatchlistLine", "formatWatchlistText", "watchItemDisplayName",
+    "watchItemInCart", "pruneWatchItemsInCart",
   ];
   // The block is read from this repo's own userscript (trusted local file), not from external input,
   // so evaluating it in-process is intentional; no interpolation happens here.
@@ -149,4 +150,27 @@ test("formatWatchlistText round-trips through parseWatchlistText", () => {
   assert.equal(parsed.adds[0].name, "艾尔登法环");
   assert.equal(parsed.adds[1].name, "Bundle Name");
   assert.equal(parsed.invalid, 0);
+});
+
+test("pruneWatchItemsInCart drops entries that are in the cart and keeps the rest", () => {
+  const deals = [
+    { key: "sub/440408", kind: "sub", id: 440408, appid: "1245620", included: ["1245620"] },
+    { key: "bundle/847489", kind: "bundle", id: 847489, appid: "2358720", included: ["2358720", "2358721"] },
+  ];
+  const items = [
+    { kind: "sub", id: 440408, key: "sub/440408" }, // same key as a cart line
+    { kind: "app", id: "1245620", key: "app/1245620" }, // app covered by sub/440408
+    { kind: "app", id: 2358721, key: "app/2358721" }, // app inside bundle included_appids
+    { kind: "sub", id: 999, appid: "1245620", key: "sub/999" }, // share appid but different product -> keep
+    { kind: "sub", id: 555, key: "sub/555" }, // not in cart
+    { kind: "app", id: 730, key: "app/730" }, // not in cart
+  ];
+  const res = core.pruneWatchItemsInCart(items, deals);
+  assert.deepEqual(res.removed, ["sub/440408", "app/1245620", "app/2358721"]);
+  assert.deepEqual(res.items.map((x) => x.key), ["sub/999", "sub/555", "app/730"]);
+  assert.equal(items.length, 6, "input list is not mutated");
+
+  // an empty cart (or missing deals) never removes anything
+  assert.deepEqual(core.pruneWatchItemsInCart(items, []).removed, []);
+  assert.deepEqual(core.pruneWatchItemsInCart(items).removed, []);
 });

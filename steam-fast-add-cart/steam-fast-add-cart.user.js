@@ -4,7 +4,7 @@
 // @namespace       https://blog.chrxw.com/fac-patch
 // @supportURL      https://blog.chrxw.com/scripts.html
 // @contributionURL https://afdian.com/@chr233
-// @version         5.8
+// @version         5.9
 // @description:zh-CN  超级方便的添加购物车体验, 不用跳转商店页, 附带导入导出购物车与观察清单功能. 已适配 2026-12 新版 Steam 商店. 附购物车折扣到期时间、SteamDB 链接与 Steam 史低显示.
 // @description     Add to cart without redirect to cart page, also provide import/export cart and watchlist features. Patched for the 2026-12 Steam store update. Shows discount expiry, SteamDB links and Steam all-time low for cart items.
 // @author          Chr_
@@ -115,7 +115,11 @@
             watchToCartFailed: "加入购物车失败（购买项可能已失效）",
             watchNoOption: "找不到可购买项",
             watchNotInCart: "购物车中没有这一项",
-            watchSummary: (a, d, b) => `新增 ${a} 项` + (d ? `，已在清单/重复 ${d} 项` : "") + (b ? `，无法识别 ${b} 行` : ""),
+            watchSummary: (a, d, b, c) =>
+                `新增 ${a} 项` +
+                (d ? `，已在清单/重复 ${d} 项` : "") +
+                (c ? `，已在购物车（已从清单移除） ${c} 项` : "") +
+                (b ? `，无法识别 ${b} 行` : ""),
             watchFailures: "以下项目未处理成功：",
             watchPlaceholder: "一行一条，支持商店链接 / steamdb 链接 / app/123 / sub/123 / bundle/123 / a/123 / s/123 / b/123 / 纯数字 AppID；# 后面可写备注。",
             cartTab: "购物车",
@@ -225,7 +229,11 @@
             watchToCartFailed: "Failed to add to cart (purchase option may be unavailable)",
             watchNoOption: "No purchasable option found",
             watchNotInCart: "Item is not in the cart",
-            watchSummary: (a, d, b) => `Added ${a}` + (d ? `, ${d} already present/duplicate` : "") + (b ? `, ${b} unreadable line(s)` : ""),
+            watchSummary: (a, d, b, c) =>
+                `Added ${a}` +
+                (d ? `, ${d} already present/duplicate` : "") +
+                (c ? `, ${c} already in cart (removed from watchlist)` : "") +
+                (b ? `, ${b} unreadable line(s)` : ""),
             watchFailures: "The following items could not be processed:",
             watchPlaceholder: "One entry per line. Store links / steamdb links / app/123 / sub/123 / bundle/123 / a/123 / s/123 / b/123 / bare AppID; text after # is a comment.",
             cartTab: "Cart",
@@ -640,6 +648,32 @@
 
     function watchItemDisplayName(item) {
         return (item && (item.name || "")) || (item && item.key) || "";
+    }
+
+    // 购物车优先: 同一商品同时出现在观察清单和购物车里时, 以购物车为准 (清单那份要被移除).
+    // sub/bundle 条目按 key 比对; app 条目被购物车项目的 appid / included_appids 覆盖也算重复.
+    function watchItemInCart(item, deals) {
+        const it = normalizeWatchItem(item);
+        if (!it) return false;
+        const id = String(it.id);
+        for (const d of deals || []) {
+            if (!d || typeof d !== "object") continue;
+            if (d.key && d.key === it.key) return true;
+            if (it.kind !== "app") continue;
+            if (d.appid != null && String(d.appid) === id) return true;
+            if (Array.isArray(d.included) && d.included.some((x) => String(x) === id)) return true;
+        }
+        return false;
+    }
+
+    // 从清单里移除已在购物车的条目. 返回 { items, removed: [keys] }; items 保留原对象, 不改输入.
+    function pruneWatchItemsInCart(items, deals) {
+        const out = { items: [], removed: [] };
+        for (const it of items || []) {
+            if (watchItemInCart(it, deals)) out.removed.push(it.key || watchKeyOf(it.kind, it.id));
+            else out.items.push(it);
+        }
+        return out;
     }
     /* ==================== FAC_CORE_END ==================== */
 
@@ -2461,8 +2495,8 @@
         }
     }
 
-    // 观察清单价格同步: 在购物车里的条目用购物车行上的实际价格; 其余条目用同源个人化
-    // GetItems 重新取价 (套装补齐价与商店/购物车页一致). 有变化才写回并重画.
+    // 观察清单与购物车同步 (购物车优先): 清单里已出现在购物车的条目直接移除 (同一商品不留在两边);
+    // 其余条目用同源个人化 GetItems 重新取价 (套装补齐价与商店/购物车页一致). 有变化才写回并重画.
     function watchPriceSnapshot(it) {
         return JSON.stringify([
             it.name, it.storePath, it.appid, it.included, it.pct, it.endTs,
@@ -2470,42 +2504,16 @@
         ]);
     }
 
-    function watchItemWithDeal(it, deal) {
-        const next = Object.assign({}, it, {
-            name: deal.name || it.name,
-            storePath: deal.storePath || it.storePath,
-            appid: deal.appid || it.appid,
-            included:
-                Array.isArray(deal.included) && deal.included.length
-                    ? deal.included.map(String)
-                    : it.included,
-            pct: deal.pct || 0,
-            endTs: deal.endTs || 0,
-            priceCents: deal.priceCents || 0,
-            priceText: deal.priceText || "",
-            pricePrefix: deal.pricePrefix || "",
-            originalText: deal.originalText || "",
-        });
-        return normalizeWatchItem(next);
-    }
-
-    async function syncWatchlistPrices(deals) {
+    async function syncWatchlistWithCart(deals) {
         if (!watchState.items.length) return;
         let changed = false;
-        const dealByKey = new Map((deals || []).map((d) => [d.key, d]));
-        const rest = [];
-        for (const it of watchState.items) {
-            const deal = dealByKey.get(it.key);
-            if (!deal) {
-                rest.push(it);
-                continue;
-            }
-            const next = watchItemWithDeal(it, deal);
-            if (next && watchPriceSnapshot(it) !== watchPriceSnapshot(next)) {
-                Object.assign(it, next);
-                changed = true;
-            }
+        const pruned = pruneWatchItemsInCart(watchState.items, deals);
+        if (pruned.removed.length) {
+            console.info("[FAC] 观察清单移除已在购物车的条目", pruned.removed.join(", "));
+            watchState.items = pruned.items;
+            changed = true;
         }
+        const rest = watchState.items;
         if (rest.length) {
             const before = new Map(rest.map((r) => [r, watchPriceSnapshot(r)]));
             await enrichWatchRecords(rest);
@@ -2717,18 +2725,27 @@
 
     async function importWatchlistText(text) {
         const parsed = parseWatchlistText(text, watchState.items);
-        if (!parsed.adds.length) {
-            return { added: [], duplicates: parsed.duplicates, invalid: parsed.invalid };
-        }
         const recs = parsed.adds
             .map((spec) => watchItemFromSpec({ kind: spec.kind, id: spec.id, name: spec.name, source: "import" }))
             .filter(Boolean);
-        await enrichWatchRecords(recs);
-        const merged = mergeWatchItems(watchState.items, recs);
-        watchState.items = merged.items;
-        saveWatchlist();
-        renderWatchlist();
-        return { added: merged.added, duplicates: parsed.duplicates, invalid: parsed.invalid };
+        if (recs.length) await enrichWatchRecords(recs);
+        const merged = recs.length
+            ? mergeWatchItems(watchState.items, recs)
+            : { items: watchState.items, added: [] };
+        // 购物车优先: 已在购物车的条目 (含这次导入的) 不进观察清单
+        const pruned = pruneWatchItemsInCart(merged.items, dealState.deals);
+        const removed = new Set(pruned.removed);
+        if (merged.added.length || pruned.removed.length) {
+            watchState.items = pruned.items;
+            saveWatchlist();
+            renderWatchlist();
+        }
+        return {
+            added: merged.added.filter((k) => !removed.has(k)),
+            duplicates: parsed.duplicates,
+            invalid: parsed.invalid,
+            inCart: pruned.removed.length,
+        };
     }
 
     /* ==================== 单件购买 (buy one at a time) ==================== */
@@ -3007,7 +3024,7 @@
         const res = await importWatchlistText(box.value);
         const fmt = t("watchSummary");
         const summary = typeof fmt === "function"
-            ? fmt(res.added.length, res.duplicates, res.invalid)
+            ? fmt(res.added.length, res.duplicates, res.invalid, res.inCart || 0)
             : String(fmt);
         await showAlert(t("watchImportDone"), summary, res.added.length > 0 || res.invalid === 0);
     }
@@ -3982,8 +3999,8 @@
                 dealState.loading = false;
                 renderDeals();
                 applyRowMarks();
-                syncWatchlistPrices([]).catch((e) =>
-                    console.warn("[FAC] 观察清单价格同步失败", e && e.message ? e.message : e)
+                syncWatchlistWithCart([]).catch((e) =>
+                    console.warn("[FAC] 观察清单与购物车同步失败", e && e.message ? e.message : e)
                 );
                 return;
             }
@@ -4002,8 +4019,8 @@
             dealState.loading = false;
             renderDeals();
             applyRowMarks();
-            syncWatchlistPrices(deals).catch((e) =>
-                console.warn("[FAC] 观察清单价格同步失败", e && e.message ? e.message : e)
+            syncWatchlistWithCart(deals).catch((e) =>
+                console.warn("[FAC] 观察清单与购物车同步失败", e && e.message ? e.message : e)
             );
             if (deals.length) {
                 await fillItadLows(deals, () => {
@@ -4077,13 +4094,15 @@
                 formatWatchlistLine,
                 formatWatchlistText,
                 watchItemDisplayName,
+                watchItemInCart,
+                pruneWatchItemsInCart,
             },
             moveCartToWatchlist,
             moveWatchlistToCart,
             importWatchlistText,
             renderWatchlist,
             dealLowText,
-            syncWatchlistPrices,
+            syncWatchlistWithCart,
             isolateCartItemForBuy,
             restorePendingBuy,
             loadBuyPending,

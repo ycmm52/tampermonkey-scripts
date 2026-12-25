@@ -170,14 +170,14 @@ test("watchlist -> cart: add that is not confirmed stays on watchlist with lastE
 });
 
 test("watchlist -> cart: item already in cart is just removed from the watchlist (no add call)", async (t) => {
-  const storage = new Map();
-  storage.set("fac_watchlist", JSON.stringify([{ kind: "sub", id: 440408, name: "艾尔登法环", addedAt: 1 }]));
   const h = await bootCart({
     cart: [{ id: "1001", packageid: 440408, amount: 116300, priceFormatted: "NT$ 1,163.00" }],
-    storage,
     initialTab: "watch",
   });
   t.after(() => h.close());
+  // 直接重設清單內容 (頁面載入時的自動同步會先清掉與購物車重複的條目)
+  h.window.__FAC__.setWatch([{ kind: "sub", id: 440408, name: "艾尔登法环", addedAt: 1 }]);
+  assert.equal(watchItems(h).length, 1);
 
   const res = await h.window.__FAC__.moveWatchlistToCart(["sub/440408"], { reload: false });
   assert.deepEqual(res.restored, ["sub/440408"]);
@@ -507,7 +507,7 @@ test("watchlist import stores the personalized bundle price from /um GetItems", 
   assert.equal(row.querySelector(".fac_watch-disc").textContent, "-33%");
 });
 
-test("watchlist prices refresh on cart load: cart items use the cart line price, others use /um price", async (t) => {
+test("cart wins: a watchlist entry that is also in the cart is removed when the cart loads", async (t) => {
   const storage = new Map();
   storage.set("fac_watchlist", JSON.stringify([
     {
@@ -528,14 +528,77 @@ test("watchlist prices refresh on cart load: cart items use the cart line price,
   const h = await boot({ backend, storage, initialTab: "watch" });
   t.after(() => h.close());
 
-  await h.waitFor(() => watchItems(h)[0] && watchItems(h)[0].priceText === "NT$ 269.00");
+  await h.waitFor(() => watchItems(h).length === 0);
+  assert.deepEqual(stored(h), [], "GM storage no longer holds the duplicate");
+  assert.equal(h.document.querySelector(".fac_watch-n").textContent, "0");
+  assert.equal(h.document.querySelector(".fac_watch-item"), null);
+  assert.ok(h.document.querySelector(".fac_watch-empty"), "empty hint is shown");
+});
+
+test("cart wins: an app watchlist entry covered by a cart package is removed on load", async (t) => {
+  const storage = new Map();
+  storage.set("fac_watchlist", JSON.stringify([
+    { kind: "app", id: 1245620, name: "艾尔登法环", addedAt: 1 }, // inside cart sub/440408 (appid 1245620)
+    { kind: "app", id: 2358721, name: "黑神话 component", addedAt: 2 }, // inside cart bundle/847489 included_appids
+    { kind: "app", id: 730, name: "Counter-Strike 2", addedAt: 3 }, // not in cart
+  ]));
+  const h = await bootCart({ storage, initialTab: "watch" });
+  t.after(() => h.close());
+
+  await h.waitFor(() => watchItems(h).length === 1);
+  assert.deepEqual(watchItems(h).map((x) => x.key), ["app/730"]);
+  assert.deepEqual(stored(h).map((x) => x.key), ["app/730"]);
+  assert.equal(h.document.querySelector(".fac_watch-n").textContent, "1");
+  assert.equal(h.document.querySelectorAll(".fac_watch-item").length, 1);
+});
+
+test("cart wins: only overlapping entries are dropped; the rest still refresh to the /um price", async (t) => {
+  const storage = new Map();
+  storage.set("fac_watchlist", JSON.stringify([
+    {
+      kind: "bundle",
+      id: 78600,
+      name: "Death's Door x Rubinite",
+      priceText: "NT$ 327.00",
+      priceCents: 32700,
+      pct: 50,
+      addedAt: 1,
+      source: "import",
+    },
+    { kind: "sub", id: 555, name: "Half-Life", addedAt: 2, source: "import" },
+  ]));
+  const backend = new FakeSteam({
+    catalog: makePersonalizedBundleCatalog(),
+    cart: [{ id: "2001", bundleid: 78600, amount: 26900, priceFormatted: "NT$ 269.00" }],
+  });
+  const h = await boot({ backend, storage, initialTab: "watch" });
+  t.after(() => h.close());
+
+  await h.waitFor(() => watchItems(h).length === 1 && watchItems(h)[0].priceText === "NT$ 50.00");
   const w = watchItems(h)[0];
-  assert.equal(w.priceCents, 26900);
-  assert.equal(w.pct, 33);
-  assert.equal(w.originalText, "NT$ 399.00");
-  assert.equal(w.source, "import", "source preserved");
-  assert.equal(w.addedAt, 1, "addedAt preserved");
-  assert.equal(h.document.querySelector(".fac_watch-price").textContent, "NT$ 269.00");
+  assert.equal(w.key, "sub/555");
+  assert.equal(w.priceText, "NT$ 50.00");
+  assert.equal(w.priceCents, 5000);
+  assert.equal(w.pct, 50);
+  assert.equal(w.originalText, "NT$ 100.00");
+  assert.equal(h.document.querySelector(".fac_watch-n").textContent, "1");
+  assert.deepEqual(stored(h).map((x) => x.key), ["sub/555"]);
+});
+
+test("cart wins: importing watchlist entries that are already in the cart skips them", async (t) => {
+  const h = await bootCart({ initialTab: "watch" }); // cart = sub/440408 + bundle/847489
+  t.after(() => h.close());
+
+  const res = await h.window.__FAC__.importWatchlistText(
+    ["sub/440408", "app/1245620", "https://store.steampowered.com/sub/555"].join("\n")
+  );
+  assert.deepEqual(res.added, ["sub/555"]);
+  assert.equal(res.inCart, 2);
+  assert.equal(res.invalid, 0);
+  assert.deepEqual(watchItems(h).map((x) => x.key), ["sub/555"]);
+  assert.deepEqual(stored(h).map((x) => x.key), ["sub/555"]);
+  assert.equal(h.document.querySelector(".fac_watch-n").textContent, "1");
+  assert.equal(h.document.querySelectorAll(".fac_watch-item").length, 1);
 });
 
 test("watchlist items not in cart refresh to the personalized /um price", async (t) => {
