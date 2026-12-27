@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Gemini Neon Lock
 // @namespace    https://github.com/ycmm52/tampermonkey-scripts
-// @version      1.0.0
+// @version      1.0.1
 // @description  Always use Neon (High thinking in Chat) on gemini.google.com/app, in every interface language.
 // @author       Hermes Agent
 // @match        https://gemini.google.com/app*
@@ -176,13 +176,23 @@
     return !findOpenModeMenu();
   }
 
-  function levelOptionsFrom(thinkItem) {
+  // Two layouts exist in the wild:
+  //  - newer: the thinking-level item expands a submenu referenced by aria-controls;
+  //  - older: aria-controls is absent and the level options are rendered inline
+  //    inside gem-menu-item[value="thinking_level"].
+  function levelOptionsFrom(menu, thinkItem) {
     const controls = thinkItem.getAttribute("aria-controls");
     const submenu = controls ? document.getElementById(controls) : null;
-    if (!submenu) return [];
-    return Array.from(
-      submenu.querySelectorAll('gem-menu-item[role="menuitemradio"]')
-    ).filter((item) => !item.hasAttribute("data-mode-id") && isVisible(item));
+    const scopes = [];
+    if (submenu) scopes.push(submenu);
+    if (menu) scopes.push(menu);
+    for (const scope of scopes) {
+      const options = Array.from(
+        scope.querySelectorAll('gem-menu-item[role="menuitemradio"]')
+      ).filter((item) => !item.hasAttribute("data-mode-id") && isVisible(item));
+      if (options.length) return options;
+    }
+    return [];
   }
 
   // Picks the High option without reading localized labels: the level options
@@ -250,14 +260,14 @@
       thinkItem.click();
       const expanded = await waitFor(() => {
         if (thinkItem.getAttribute("aria-expanded") !== "true") return false;
-        return levelOptionsFrom(thinkItem).length ? true : false;
+        return levelOptionsFrom(menu, thinkItem).length ? true : false;
       }, 2000);
       if (!expanded) {
         await closeModeMenu(btn);
         return false;
       }
     }
-    const high = findHighOption(levelOptionsFrom(thinkItem));
+    const high = findHighOption(levelOptionsFrom(menu, thinkItem));
     if (!high) {
       await closeModeMenu(btn);
       return false;

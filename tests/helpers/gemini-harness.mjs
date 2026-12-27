@@ -83,7 +83,10 @@ export async function bootGemini({
   initial = defaultState(),
   url = "https://gemini.google.com/app?hl=en",
   debug = false,
+  layout = "modern", // "modern": aria-controls submenu; "legacy": inline level options, gem-button wrapper
+  legacyExpanded = false,
 } = {}) {
+  const legacy = layout === "legacy";
   const L = LOCALES[locale] || LOCALES.en;
   const dom = new JSDOM(
     `<!DOCTYPE html><html lang="${L.lang}"><head><title>Google Gemini</title></head><body></body></html>`,
@@ -102,6 +105,7 @@ export async function bootGemini({
   let menu = null;
   let submenu = null;
   let submenuSeq = 0;
+  let thinkingExpanded = legacyExpanded;
   let dialog = null;
   let openCount = 0;
   let closeCount = 0;
@@ -112,9 +116,17 @@ export async function bootGemini({
   const cur = () => state[state.segment];
 
   const picker = document.createElement("button");
-  picker.setAttribute("data-test-id", "bard-mode-menu-button");
   picker.setAttribute("type", "button");
-  document.body.appendChild(picker);
+  if (legacy) {
+    const wrap = document.createElement("gem-button");
+    wrap.setAttribute("data-test-id", "bard-mode-menu-button");
+    wrap.className = "gem-button";
+    wrap.appendChild(picker);
+    document.body.appendChild(wrap);
+  } else {
+    picker.setAttribute("data-test-id", "bard-mode-menu-button");
+    document.body.appendChild(picker);
+  }
 
   const segEls = {};
   for (const [value, label] of [
@@ -185,7 +197,43 @@ export async function bootGemini({
     return item;
   }
 
+  function makeLevelOption(level) {
+    const opt = document.createElement("gem-menu-item");
+    opt.setAttribute("role", "menuitemradio");
+    opt.setAttribute("data-testid", "thinking-level-" + level);
+    opt.setAttribute("jslog", metaLog([MODE_IDS.neon, LEVEL_CODES[level], 3]));
+    opt.setAttribute("aria-checked", String(state.chat.level === level));
+    opt.textContent = L.levels[level];
+    opt.addEventListener("click", () => {
+      state.chat.level = level;
+      clickLog.push(["level", level]);
+      closeMenu();
+      render();
+    });
+    return opt;
+  }
+
+  function appendLegacyLevels(item) {
+    const box = document.createElement("div");
+    box.className = "thinking-levels";
+    for (const level of LEVELS) box.appendChild(makeLevelOption(level));
+    item.appendChild(box);
+  }
+
   function expandThinking(item) {
+    if (legacy) {
+      if (thinkingExpanded) {
+        thinkingExpanded = false;
+        item.setAttribute("aria-expanded", "false");
+        const box = item.querySelector(".thinking-levels");
+        if (box) box.remove();
+      } else {
+        thinkingExpanded = true;
+        item.setAttribute("aria-expanded", "true");
+        appendLegacyLevels(item);
+      }
+      return;
+    }
     if (item.getAttribute("aria-expanded") === "true") return;
     item.setAttribute("aria-expanded", "true");
     submenuSeq += 1;
@@ -194,21 +242,7 @@ export async function bootGemini({
     submenu = document.createElement("gem-menu");
     submenu.setAttribute("role", "menu");
     submenu.id = id;
-    for (const level of LEVELS) {
-      const opt = document.createElement("gem-menu-item");
-      opt.setAttribute("role", "menuitemradio");
-      opt.setAttribute("data-testid", "thinking-level-" + level);
-      opt.setAttribute("jslog", metaLog([MODE_IDS.neon, LEVEL_CODES[level], 3]));
-      opt.setAttribute("aria-checked", String(state.chat.level === level));
-      opt.textContent = L.levels[level];
-      opt.addEventListener("click", () => {
-        state.chat.level = level;
-        clickLog.push(["level", level]);
-        closeMenu();
-        render();
-      });
-      submenu.appendChild(opt);
-    }
+    for (const level of LEVELS) submenu.appendChild(makeLevelOption(level));
     document.body.appendChild(submenu);
   }
 
@@ -224,8 +258,13 @@ export async function bootGemini({
       const think = document.createElement("gem-menu-item");
       think.setAttribute("role", "menuitem");
       think.setAttribute("value", "thinking_level");
-      think.setAttribute("aria-expanded", "false");
       think.textContent = L.thinking;
+      if (legacy) {
+        think.setAttribute("aria-expanded", String(thinkingExpanded));
+        if (thinkingExpanded) appendLegacyLevels(think);
+      } else {
+        think.setAttribute("aria-expanded", "false");
+      }
       think.addEventListener("click", () => expandThinking(think));
       menu.appendChild(think);
     }

@@ -159,6 +159,45 @@ test("A user-opened menu is left alone while open; a user model change is revert
   assert.deepEqual(h.errors, []);
 });
 
+test("Legacy layout: gem-button wrapper and inline thinking options are enforced", async (t) => {
+  const h = await bootGemini({
+    layout: "legacy",
+    initial: {
+      segment: "chat",
+      chat: { model: "auto", level: "low" },
+      task: { model: "helium" },
+    },
+  });
+  t.after(() => h.close());
+
+  await h.waitFor(() => desiredChat(h));
+  assert.equal(h.menuOpen, false);
+  assert.equal(h.picker.querySelector(".picker-primary-text").textContent, "Neon");
+  assert.deepEqual(h.clickLog, [
+    ["model", "neon"],
+    ["level", "high"],
+  ]);
+  assert.deepEqual(h.errors, []);
+});
+
+test("Legacy layout: already-expanded thinking menu (no aria-controls) is handled", async (t) => {
+  const h = await bootGemini({
+    layout: "legacy",
+    legacyExpanded: true,
+    initial: {
+      segment: "chat",
+      chat: { model: "neon", level: "low" },
+      task: { model: "neon" },
+    },
+  });
+  t.after(() => h.close());
+
+  await h.waitFor(() => desiredChat(h));
+  assert.deepEqual(h.clickLog, [["level", "high"]]);
+  assert.equal(h.menuOpen, false);
+  assert.deepEqual(h.errors, []);
+});
+
 test("A modal dialog pauses enforcement and it resumes when the dialog closes", async (t) => {
   const h = await bootGemini();
   t.after(() => h.close());
