@@ -12,6 +12,7 @@ run:
     @echo "  http://127.0.0.1:8123/steam-fast-add-cart/steam-fast-add-cart.user.js"
     @echo "  http://127.0.0.1:8123/steam-family-library-marker/steam-family-library-marker.user.js"
     @echo "  http://127.0.0.1:8123/steam-economy-enhancer-upgraded/steam-economy-enhancer-upgraded.user.js"
+    @echo "  http://127.0.0.1:8123/gemini-neon-lock/gemini-neon-lock.user.js"
     python3 -m http.server 8123 --bind 127.0.0.1
 
 # 執行測試（Node test runner + jsdom）

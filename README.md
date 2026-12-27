@@ -7,6 +7,7 @@
 | [steam-fast-add-cart](steam-fast-add-cart/) | Chr_ 的 Fast_Add_Cart 修正版：適配 2026-12 新版 Steam 商店，批量匯入/匯出購物車，觀察清單（購物車 ↔ 清單、匯入匯出），外加折扣到期時間、SteamDB 連結圖示、Steam 史低（ITAD） | [steam-fast-add-cart.user.js](steam-fast-add-cart/steam-fast-add-cart.user.js) |
 | [steam-family-library-marker](steam-family-library-marker/) | Cliencer Goge 的 Steam 家庭库已有游戏标记 1.39 修正版：適配 2026-11/12 移除 webapi_token 與新版 React 願望單／購物車，同源 /um protobuf 閘道；全語言頁首按鈕、單一白色按鈕配色、家庭庫購買動態自適應表格、購物車（含 bundle 展開）家庭庫高亮（本人已擁有排除、防閃爍、徽章新行不遮字、TM sandbox 修正） | [steam-family-library-marker.user.js](steam-family-library-marker/steam-family-library-marker.user.js) |
 | [steam-economy-enhancer-upgraded](steam-economy-enhancer-upgraded/) | TinyKiecoo 的 Steam Economy Enhancer Upgraded 7.10.0 TWD 修正版：依錢包幣別縮放預設價格上下限（TWD normal 5–250 等）、費用依步進四捨五入（TWD NT$1，對齊 Steam 2025-12 新制）、賣價／買價對齊步進、庫存快速販售改以一個步進降價（不再產生 NT$6.99） | [steam-economy-enhancer-upgraded.user.js](steam-economy-enhancer-upgraded/steam-economy-enhancer-upgraded.user.js) |
+| [gemini-neon-lock](gemini-neon-lock/) | Gemini app 模式鎖定：對話模式一律 Neon + 思考程度 高；任務模式一律 Neon。以內部 data-mode-id／segment data-value／jslog metadata 判斷，涵蓋所有介面語言 | [gemini-neon-lock.user.js](gemini-neon-lock/gemini-neon-lock.user.js) |
 
 ## 測試
 
@@ -15,7 +16,7 @@ npm install
 npm test
 ```
 
-每個腳本的測試在 `tests/`（Node test runner + jsdom），用假的 Steam 後端驗證真實 userscript 的協定 payload 與 UI 流程；修改腳本後請先跑過再安裝。
+每個腳本的測試在 `tests/`（Node test runner + jsdom），用假的後端或模擬 DOM 驗證真實 userscript 的協定 payload 與 UI 流程；修改腳本後請先跑過再安裝。
 
 ## 安裝
 
