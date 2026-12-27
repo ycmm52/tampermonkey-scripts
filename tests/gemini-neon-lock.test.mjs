@@ -198,6 +198,82 @@ test("Legacy layout: already-expanded thinking menu (no aria-controls) is handle
   assert.deepEqual(h.errors, []);
 });
 
+test("Base UI layout: tablist order and role=menu options get Neon/High (Arabic labels)", async (t) => {
+  const h = await bootGemini({
+    layout: "baseui",
+    locale: "ar",
+    initial: {
+      segment: "chat",
+      chat: { model: "auto", level: "low" },
+      task: { model: "helium" },
+    },
+  });
+  t.after(() => h.close());
+
+  await h.waitFor(() => desiredChat(h));
+  assert.deepEqual(h.clickLog, [
+    ["model", "neon"],
+    ["level", "high"],
+  ]);
+  assert.equal(h.menuOpen, false);
+  assert.deepEqual(h.errors, []);
+});
+
+test("Base UI layout: Task Helium -> Neon and back to Chat keeps Neon/High", async (t) => {
+  const h = await bootGemini({
+    layout: "baseui",
+    initial: {
+      segment: "task",
+      chat: { model: "neon", level: "high" },
+      task: { model: "helium" },
+    },
+  });
+  t.after(() => h.close());
+
+  await h.waitFor(
+    () =>
+      desiredTask(h) &&
+      h.window.__GEMINI_NEON_LOCK__.getState().verifiedKey.includes("\u000140\u0001")
+  );
+  assert.equal(h.state.chat.level, "high");
+  assert.equal(h.menuOpen, false);
+
+  h.document.querySelectorAll('[role="tablist"] [role="tab"]')[0].click();
+  await h.waitFor(() => h.state.segment === "chat" && h.openCount >= 2);
+  assert.equal(h.state.chat.model, "neon");
+  assert.equal(h.state.chat.level, "high");
+  assert.deepEqual(h.errors, []);
+});
+
+test("Base UI layout: manual level change is captured via picker jslog and reverted", async (t) => {
+  const h = await bootGemini({
+    layout: "baseui",
+    initial: {
+      segment: "chat",
+      chat: { model: "neon", level: "high" },
+      task: { model: "neon" },
+    },
+  });
+  t.after(() => h.close());
+  await h.waitFor(() => h.openCount >= 1);
+
+  h.openMenuByUser();
+  h.document
+    .querySelector('[role="menuitem"][aria-haspopup="menu"]')
+    .click();
+  const levels = [...h.document.querySelectorAll('[role="menuitemradio"]')].filter(
+    (x) => !x.getAttribute("data-test-id")
+  );
+  assert.equal(levels.length, 3);
+  levels[1].click(); // Medium
+  assert.equal(h.state.chat.level, "medium");
+
+  await h.waitFor(() => desiredChat(h));
+  assert.equal(h.state.chat.level, "high");
+  assert.equal(h.menuOpen, false);
+  assert.deepEqual(h.errors, []);
+});
+
 test("A modal dialog pauses enforcement and it resumes when the dialog closes", async (t) => {
   const h = await bootGemini();
   t.after(() => h.close());

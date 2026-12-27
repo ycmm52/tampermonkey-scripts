@@ -67,7 +67,10 @@ function b64Json(value) {
 }
 
 function metaLog(meta) {
-  return `314193;track:generic_click,impression;BardVeMetadataKey:${b64Json(meta)};mutable:true`;
+  // Match Gemini's real payload shape: a fixed-length array whose last
+  // non-null entry is [modeId, ...codes].
+  const padded = [...Array(22).fill(null), meta];
+  return `314193;track:generic_click,impression;BardVeMetadataKey:${b64Json(padded)};mutable:true`;
 }
 
 function defaultState() {
@@ -83,10 +86,11 @@ export async function bootGemini({
   initial = defaultState(),
   url = "https://gemini.google.com/app?hl=en",
   debug = false,
-  layout = "modern", // "modern": aria-controls submenu; "legacy": inline level options, gem-button wrapper
+  layout = "modern", // "modern": aria-controls submenu; "legacy": inline level options, gem-button wrapper; "baseui": Chrome's new React/Base UI menu
   legacyExpanded = false,
 } = {}) {
   const legacy = layout === "legacy";
+  const baseui = layout === "baseui";
   const L = LOCALES[locale] || LOCALES.en;
   const dom = new JSDOM(
     `<!DOCTYPE html><html lang="${L.lang}"><head><title>Google Gemini</title></head><body></body></html>`,
@@ -117,7 +121,12 @@ export async function bootGemini({
 
   const picker = document.createElement("button");
   picker.setAttribute("type", "button");
-  if (legacy) {
+  if (baseui) {
+    picker.setAttribute("data-test-id", "bard-mode-menu-button");
+    picker.setAttribute("aria-haspopup", "menu");
+    picker.setAttribute("aria-expanded", "false");
+    document.body.appendChild(picker);
+  } else if (legacy) {
     const wrap = document.createElement("gem-button");
     wrap.setAttribute("data-test-id", "bard-mode-menu-button");
     wrap.className = "gem-button";
@@ -129,27 +138,57 @@ export async function bootGemini({
   }
 
   const segEls = {};
-  for (const [value, label] of [
-    ["0", L.chat],
-    ["40", L.task],
-  ]) {
-    const seg = document.createElement("gem-segmented-button");
-    seg.setAttribute("data-value", value);
-    seg.className = "gem-segmented-button gem-segmented-button-size-small";
-    const b = document.createElement("button");
-    b.className = "gem-segmented-button-action";
-    b.textContent = label;
-    seg.appendChild(b);
-    document.body.appendChild(seg);
-    segEls[value] = seg;
-    b.addEventListener("click", () => {
-      state.segment = value === "0" ? "chat" : "task";
-      closeMenu();
-      render();
-    });
+  if (baseui) {
+    const tablist = document.createElement("div");
+    tablist.setAttribute("role", "tablist");
+    for (const [value, label] of [
+      ["0", L.chat],
+      ["40", L.task],
+    ]) {
+      const b = document.createElement("button");
+      b.setAttribute("role", "tab");
+      b.setAttribute("aria-selected", "false");
+      b.setAttribute("type", "button");
+      b.textContent = label;
+      tablist.appendChild(b);
+      segEls[value] = b;
+      b.addEventListener("click", () => {
+        state.segment = value === "0" ? "chat" : "task";
+        closeMenu();
+        render();
+      });
+    }
+    document.body.appendChild(tablist);
+  } else {
+    for (const [value, label] of [
+      ["0", L.chat],
+      ["40", L.task],
+    ]) {
+      const seg = document.createElement("gem-segmented-button");
+      seg.setAttribute("data-value", value);
+      seg.className = "gem-segmented-button gem-segmented-button-size-small";
+      const b = document.createElement("button");
+      b.className = "gem-segmented-button-action";
+      b.textContent = label;
+      seg.appendChild(b);
+      document.body.appendChild(seg);
+      segEls[value] = seg;
+      b.addEventListener("click", () => {
+        state.segment = value === "0" ? "chat" : "task";
+        closeMenu();
+        render();
+      });
+    }
   }
 
   function updateSegments() {
+    if (baseui) {
+      for (const [value, seg] of Object.entries(segEls)) {
+        const active = (value === "0" && state.segment === "chat") || (value === "40" && state.segment === "task");
+        seg.setAttribute("aria-selected", String(active));
+      }
+      return;
+    }
     for (const [value, seg] of Object.entries(segEls)) {
       const active = (value === "0" && state.segment === "chat") || (value === "40" && state.segment === "task");
       seg.classList.toggle("gem-segmented-button-selected", active);
@@ -159,6 +198,13 @@ export async function bootGemini({
 
   function renderPicker() {
     const model = cur().model;
+    if (baseui) {
+      const levelCode = state.segment === "chat" && model === "neon" ? LEVEL_CODES[cur().level] : 1;
+      picker.setAttribute("aria-label", "所選模型：" + L.brand[model]);
+      picker.setAttribute("jslog", metaLog([MODE_IDS[model], levelCode]));
+      picker.textContent = L.brand[model] + " keyboard_arrow_down";
+      return;
+    }
     const levelLabel =
       state.segment === "chat" && model === "neon" ? L.levels[cur().level] : "";
     picker.setAttribute("aria-label", L.picker(L.brand[model], levelLabel));
@@ -174,9 +220,9 @@ export async function bootGemini({
   }
 
   function makeModeItem(m) {
-    const item = document.createElement("gem-menu-item");
+    const item = document.createElement(baseui ? "div" : "gem-menu-item");
     item.setAttribute("role", "menuitemradio");
-    item.setAttribute("data-mode-id", MODE_IDS[m]);
+    if (!baseui) item.setAttribute("data-mode-id", MODE_IDS[m]);
     item.setAttribute("data-test-id", "bard-mode-option-" + MODE_IDS[m]);
     item.setAttribute("aria-checked", String(cur().model === m));
     item.setAttribute("jslog", metaLog([MODE_IDS[m]]));
@@ -198,10 +244,13 @@ export async function bootGemini({
   }
 
   function makeLevelOption(level) {
-    const opt = document.createElement("gem-menu-item");
+    const opt = document.createElement(baseui ? "div" : "gem-menu-item");
     opt.setAttribute("role", "menuitemradio");
-    opt.setAttribute("data-testid", "thinking-level-" + level);
-    opt.setAttribute("jslog", metaLog([MODE_IDS.neon, LEVEL_CODES[level], 3]));
+    if (!baseui) opt.setAttribute("data-testid", "thinking-level-" + level);
+    opt.setAttribute(
+      "jslog",
+      baseui ? metaLog([MODE_IDS.neon, LEVEL_CODES[level]]) : metaLog([MODE_IDS.neon, LEVEL_CODES[level], 3])
+    );
     opt.setAttribute("aria-checked", String(state.chat.level === level));
     opt.textContent = L.levels[level];
     opt.addEventListener("click", () => {
@@ -221,6 +270,20 @@ export async function bootGemini({
   }
 
   function expandThinking(item) {
+    if (baseui) {
+      if (submenu) return;
+      item.removeAttribute("aria-expanded");
+      item.setAttribute("data-popup-open", "");
+      submenuSeq += 1;
+      const id = "base-ui-sub-" + submenuSeq;
+      item.setAttribute("aria-controls", id);
+      submenu = document.createElement("div");
+      submenu.setAttribute("role", "menu");
+      submenu.id = id;
+      for (const level of LEVELS) submenu.appendChild(makeLevelOption(level));
+      document.body.appendChild(submenu);
+      return;
+    }
     if (legacy) {
       if (thinkingExpanded) {
         thinkingExpanded = false;
@@ -249,17 +312,20 @@ export async function bootGemini({
   function openMenu() {
     if (menu) return menu;
     openCount += 1;
-    menu = document.createElement("gem-menu");
-    menu.setAttribute("data-test-id", "gem-mode-menu");
+    menu = document.createElement(baseui ? "div" : "gem-menu");
+    if (!baseui) menu.setAttribute("data-test-id", "gem-mode-menu");
     menu.setAttribute("role", "menu");
     const models = state.segment === "chat" ? ["auto", "helium", "neon"] : ["helium", "neon"];
     for (const m of models) menu.appendChild(makeModeItem(m));
     if (state.segment === "chat") {
-      const think = document.createElement("gem-menu-item");
+      const think = document.createElement(baseui ? "div" : "gem-menu-item");
       think.setAttribute("role", "menuitem");
       think.setAttribute("value", "thinking_level");
       think.textContent = L.thinking;
-      if (legacy) {
+      if (baseui) {
+        think.setAttribute("aria-haspopup", "menu");
+        think.setAttribute("aria-expanded", "false");
+      } else if (legacy) {
         think.setAttribute("aria-expanded", String(thinkingExpanded));
         if (thinkingExpanded) appendLegacyLevels(think);
       } else {

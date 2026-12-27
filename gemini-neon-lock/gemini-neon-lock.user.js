@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Gemini Neon Lock
 // @namespace    https://github.com/ycmm52/tampermonkey-scripts
-// @version      1.0.1
+// @version      1.0.2
 // @description  Always use Neon (High thinking in Chat) on gemini.google.com/app, in every interface language.
 // @author       Hermes Agent
 // @match        https://gemini.google.com/app*
@@ -26,6 +26,7 @@
   const PICKER_WRAPPER_BUTTON_SELECTOR =
     'gem-button[data-test-id="bard-mode-menu-button"] button';
   const MODE_MENU_SELECTOR = 'gem-menu[data-test-id="gem-mode-menu"]';
+  const MODE_OPTION_SELECTOR = 'gem-menu-item[data-mode-id], [data-test-id^="bard-mode-option-"]';
   const SEGMENT_SELECTOR = "gem-segmented-button[data-value]";
 
   const TICK_MS = 800;
@@ -102,9 +103,18 @@
   }
 
   function findOpenModeMenu() {
-    const menus = document.querySelectorAll(MODE_MENU_SELECTOR);
+    const menus = document.querySelectorAll(MODE_MENU_SELECTOR + ', [role="menu"]');
     for (const menu of menus) {
-      if (isVisible(menu)) return menu;
+      if (!isVisible(menu)) continue;
+      if (menu.matches(MODE_MENU_SELECTOR)) return menu;
+      // Newer Base UI menu: <div role="menu"> holding
+      // [data-test-id="bard-mode-option-<mode id>"] items.
+      if (
+        menu.querySelector(MODE_OPTION_SELECTOR) &&
+        menu.querySelector('[data-test-id^="bard-mode-option-"]')
+      ) {
+        return menu;
+      }
     }
     return null;
   }
@@ -117,6 +127,7 @@
       aria,
       primary ? primary.textContent : "",
       secondary ? secondary.textContent : "",
+      btn.getAttribute("jslog") || "",
     ].join("|");
   }
 
@@ -144,6 +155,16 @@
       const btn = seg.querySelector("button");
       if (btn && btn.getAttribute("aria-pressed") === "true") return value;
     }
+    // Newer Base UI: two [role="tab"] buttons in a tablist, Chat first then Task.
+    const tablists = document.querySelectorAll('[role="tablist"]');
+    for (const tablist of tablists) {
+      if (!isVisible(tablist)) continue;
+      const tabs = Array.from(tablist.querySelectorAll('[role="tab"]')).filter(isVisible);
+      if (tabs.length !== 2) continue;
+      const selected = tabs.findIndex((tab) => tab.getAttribute("aria-selected") === "true");
+      if (selected === 0) return CHAT_SEGMENT_VALUE;
+      if (selected === 1) return TASK_SEGMENT_VALUE;
+    }
     return null;
   }
 
@@ -158,7 +179,10 @@
     btn.click();
     const menu = await waitFor(() => findOpenModeMenu(), 1800);
     if (!menu) return null;
-    await waitFor(() => menu.querySelector("gem-menu-item"), 1200);
+    await waitFor(
+      () => menu.querySelector("gem-menu-item, [role='menuitemradio'], [role='menuitem']"),
+      1200
+    );
     return menu;
   }
 
@@ -188,11 +212,41 @@
     if (menu) scopes.push(menu);
     for (const scope of scopes) {
       const options = Array.from(
-        scope.querySelectorAll('gem-menu-item[role="menuitemradio"]')
-      ).filter((item) => !item.hasAttribute("data-mode-id") && isVisible(item));
+        scope.querySelectorAll('gem-menu-item[role="menuitemradio"], [role="menuitemradio"]')
+      ).filter(
+        (item) =>
+          !item.hasAttribute("data-mode-id") &&
+          !(item.getAttribute("data-test-id") || "").startsWith("bard-mode-option-") &&
+          isVisible(item)
+      );
       if (options.length) return options;
     }
     return [];
+  }
+
+  function findModeOption(menu, modeId) {
+    return (
+      menu.querySelector('gem-menu-item[data-mode-id="' + modeId + '"]') ||
+      menu.querySelector('[data-test-id="bard-mode-option-' + modeId + '"]')
+    );
+  }
+
+  function findThinkingItem(menu) {
+    return (
+      menu.querySelector('gem-menu-item[value="' + THINKING_ITEM_VALUE + '"]') ||
+      menu.querySelector('[role="menuitem"][aria-haspopup="menu"]')
+    );
+  }
+
+  function isThinkingExpanded(thinkItem) {
+    if (thinkItem.getAttribute("aria-expanded") === "true") return true;
+    if (thinkItem.hasAttribute("data-popup-open")) return true;
+    const controls = thinkItem.getAttribute("aria-controls");
+    if (controls) {
+      const submenu = document.getElementById(controls);
+      if (submenu && isVisible(submenu)) return true;
+    }
+    return false;
   }
 
   // Picks the High option without reading localized labels: the level options
@@ -221,9 +275,7 @@
     if (!isNeonSelected(btn)) {
       const menu = await openModeMenu(btn);
       if (!menu) return false;
-      const neonItem = menu.querySelector(
-        'gem-menu-item[data-mode-id="' + NEON_MODE_ID + '"]'
-      );
+      const neonItem = findModeOption(menu, NEON_MODE_ID);
       if (!neonItem || neonItem.getAttribute("aria-disabled") === "true") {
         await closeModeMenu(btn);
         return false;
@@ -249,17 +301,15 @@
     // 2. Chat mode: thinking level must be High.
     const menu = await openModeMenu(btn);
     if (!menu) return false;
-    const thinkItem = menu.querySelector(
-      'gem-menu-item[value="' + THINKING_ITEM_VALUE + '"]'
-    );
+    const thinkItem = findThinkingItem(menu);
     if (!thinkItem) {
       await closeModeMenu(btn);
       return false;
     }
-    if (thinkItem.getAttribute("aria-expanded") !== "true") {
+    if (!isThinkingExpanded(thinkItem)) {
       thinkItem.click();
       const expanded = await waitFor(() => {
-        if (thinkItem.getAttribute("aria-expanded") !== "true") return false;
+        if (!isThinkingExpanded(thinkItem)) return false;
         return levelOptionsFrom(menu, thinkItem).length ? true : false;
       }, 2000);
       if (!expanded) {
